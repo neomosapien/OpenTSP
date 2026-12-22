@@ -23,8 +23,8 @@ TARGET = "wasm32-unknown-unknown"
 MODULE = "tsp_iss_web.wasm"
 # The machine's registers are arrays of vectors that are built on the stack: the linker's default of 1 MiB is too small.
 FLAGS = "-C target-feature=+simd128 -C link-arg=-zstack-size=8388608"
-# Not used by the page yet and left out of the site: the chip view, the schedule and shared links.
-LATER = ["chip.js", "recording.js", "share.js", "timeline.js", "values.js"]
+# Not used by the page yet and left out of the site: shared links.
+LATER = ["share.js"]
 LINTS = {
     "OTS-W-IQ-001": "the instruction queue ran dry: the parcel was not there in the cycle it would have dispatched in",
     "OTS-W-IQ-002": "a spare-bit report was evicted from the full RAS log",
@@ -91,7 +91,7 @@ def site(out):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "sim", "editor", "app"]
+    order = ["util", "values", "sim", "editor", "recording", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")
@@ -99,7 +99,10 @@ def single(out, page):
     for name in order:
         text = (out / "js" / f"{name}.js").read_text()
         text = re.sub(r"^import .*?;\n", "", text, flags=re.M)
-        scripts.append(re.sub(r"^export ", "", text, flags=re.M))
+        exported = ", ".join(re.findall(r"^export (?:async )?(?:const|function|class) ([\w$]+)", text, flags=re.M))
+        text = re.sub(r"^export ", "", text, flags=re.M)
+        # a module keeps its own names to itself, here as in a file of its own
+        scripts.append(f"const {{ {exported} }} = (() => {{\n{text}return {{ {exported} }};\n}})();\n" if exported else text)
     files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] != "js"}
     data = {n: base64.b64encode(p.read_bytes()).decode() for n, p in files.items() if n not in ("index.html", "style.css")}
     worker = json.dumps((out / "js/worker.js").read_text())

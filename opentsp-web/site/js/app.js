@@ -1,6 +1,11 @@
-// The page: it holds a program and its data sheet, asks the simulator to check and run them, and lists results and problems.
+// The page: it holds a program and its data sheet, asks the simulator to check and run them, shows any cycle of the run on
+// the chip, and lists results, problems and the schedule.
+import { Chip } from './chip.js';
 import { Editor } from './editor.js';
+import { NONE, Recording, lowerBound } from './recording.js';
 import { Simulator, Stopped } from './sim.js';
+import { Timeline } from './timeline.js';
+import { TYPES, elements, width } from './values.js';
 import { $, el, plural } from './util.js';
 
 const LANES_SHOWN = 64;
@@ -32,7 +37,19 @@ const editors = {
 const TABS = { program: 'tab-ots', data: 'tab-data' };
 const NAMES = { program: 'program', data: 'data sheet' };
 
+const chip = new Chip($('chip'));
+const timeline = new Timeline($('timeline'), $('schedule'), $('rows'));
+
 let sim = null;
+/** The run shown, or null. It is fresh until the text it belongs to is edited. */
+let recording = null;
+let fresh = false;
+let cycle = 0;
+/** The value on a stream whose lanes are shown. */
+let picked = null;
+let playing = 0;
+/** The example on its way, as a promise. */
+let loading = null;
 let reference = { diagnostics: {}, lints: {} };
 let catalogue = [];
 /** The example as it was loaded, to know whether the text was edited. */
@@ -57,11 +74,15 @@ function busy(on) {
 // ---- tabs
 
 function select(tab) {
-  for (const t of document.querySelectorAll('[role=tab]')) {
+  for (const t of tab.closest('[role=tablist]').querySelectorAll('[role=tab]')) {
     const on = t === tab;
     t.setAttribute('aria-selected', on);
     t.tabIndex = on ? 0 : -1;
     $(t.getAttribute('aria-controls')).hidden = !on;
+  }
+  if (tab.id === 'tab-schedule') {
+    timeline.draw();
+    $('pane-schedule').scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -69,6 +90,12 @@ function showLine(place, line) {
   select($(TABS[place]));
   editors[place].reveal(line, true);
 }
+
+/** A cycle by its number; it leads there when the recording reaches so far. */
+const cycleLink = c => {
+  const words = `cycle ${c.toLocaleString('en')}`;
+  return c <= (recording?.last ?? -1) ? el('button', { class: 'link', onclick: () => jump(c) }, words) : words;
+};
 
 const lineLink = (place, line) => el('button', { class: 'link', onclick: () => showLine(place, line) }, `${place === 'data' ? 'data, ' : ''}line ${line}`);
 
@@ -86,7 +113,8 @@ function problemsOf(summary) {
     code: d.code,
     message: PLAIN[d.code] ?? official(d.code),
     more: PLAIN[d.code] && official(d.code),
-    where: `cycle ${d.cycle.toLocaleString('en')}, ${queues.get(d.queue) ?? 'CU'}`,
+    cycle: d.cycle,
+    where: queues.get(d.queue) ?? 'CU',
   });
   return [
     ...(summary.ok ? [] : [refusal(summary.error, 'error')]),
@@ -102,17 +130,20 @@ function showProblems(problems) {
       problems.filter(p => p.place === place && p.line).map(p => ({ line: p.line, kind: p.kind, text: [p.code, p.message].filter(Boolean).join(': ') })),
     );
   }
-  $('problems').hidden = !problems.length;
+  $('tab-problems').replaceChildren('Problems', ...(problems.length ? [' ', el('b', {}, problems.length.toLocaleString('en'))] : []));
+  if (problems.length) select($('tab-problems'));
+  else if (!$('pane-problems').hidden) select($('tab-results'));
   $('problem-list').replaceChildren(
     ...problems.slice(0, PROBLEMS_SHOWN).map(p =>
       el(
         'li',
         { class: p.kind },
-        el('p', { class: 'where' }, p.line ? lineLink(p.place, p.line) : null, p.where && el('span', {}, p.where), p.code && el('code', {}, p.code)),
+        el('p', { class: 'where' }, p.line ? lineLink(p.place, p.line) : null, p.where && el('span', {}, cycleLink(p.cycle), `, ${p.where}`), p.code && el('code', {}, p.code)),
         el('p', {}, p.message),
         p.more && el('p', { class: 'quiet' }, `In the specification: ${p.more}.`),
       ),
     ),
+    ...(problems.length ? [] : [el('li', { class: 'quiet' }, 'No problems.')]),
     ...(problems.length > PROBLEMS_SHOWN ? [el('li', { class: 'quiet' }, `The first ${PROBLEMS_SHOWN} of ${problems.length.toLocaleString('en')}.`)] : []),
   );
 }
@@ -152,9 +183,7 @@ function showResults(s) {
     el('div', { class: 'result' }, el('h3', {}, 'Vector sent to the host', el('small', {}, `hex, cycle ${e.cycle.toLocaleString('en')}`)), lanes('', e.hex.match(/../g) ?? [])),
   );
   const none = el('p', { class: 'quiet' }, 'The data sheet asks for no words. Add a line such as ', el('code', {}, 'show 44:0x9 as i8'), ' on the Data tab to see one here.');
-  $('results').hidden = false;
-  $('results').classList.remove('stale');
-  $('result-list').replaceChildren(...(words.length + sent.length ? [...words, ...sent] : [none]));
+  $('pane-results').replaceChildren(...(words.length + sent.length ? [...words, ...sent] : [none]));
 }
 
 // ---- checking and running
@@ -163,14 +192,14 @@ const request = () => ({ source: editors.program.value, data: editors.data.value
 
 function refused(summary) {
   const p = summary.error;
-  status(`The ${NAMES[p.place] ?? p.place} has a mistake${p.line ? ` in line ${p.line}` : ''}`, 'Nothing was run.', 'bad');
+  status(`The ${NAMES[p.place] ?? p.place} has a mistake${p.line ? ` in line ${p.line}` : ''}`, `${p.message}. Nothing was run.`, 'bad');
   showProblems(problemsOf(summary));
-  $('results').hidden = true;
 }
 
-function finished(s, ms) {
-  showProblems(problemsOf(s));
+function finished({ summary: s, tables }, ms) {
   showResults(s);
+  showRun(s, tables);
+  showProblems(problemsOf(s));
   const ran = `Ran ${plural(s.last_cycle === null ? 0 : s.last_cycle + 1, 'cycle')}`;
   const n = s.diagnostic_count;
   const met = s.expectations_met;
@@ -182,6 +211,7 @@ function finished(s, ms) {
     `${s.machine.profile} machine, ${s.machine.vlanes} lanes`,
     plural(s.recording.counts.executed, 'instruction'),
     `simulated in ${ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`}`,
+    ...(s.recording.truncated_at === null ? [] : [`too long to show in full: the chip and the schedule end at cycle ${recording.last.toLocaleString('en')}`]),
   ];
   status(head, detail.join(' · '), s.error || n || met === false ? 'bad' : met ? 'good' : '');
 }
@@ -191,12 +221,11 @@ async function ask(op, progress) {
   sim.stop();
   const mine = ++edition;
   try {
-    const { summary } = await sim.call(op, request(), [], c => mine === edition && progress?.(c));
-    return mine === edition ? summary : null;
+    const reply = await sim.call(op, request(), [], c => mine === edition && progress?.(c));
+    return mine === edition ? reply : null;
   } catch (e) {
     if (mine !== edition || e instanceof Stopped) return null;
     showProblems([]);
-    $('results').hidden = true;
     status('The simulator failed', e.message, 'bad');
     return null;
   } finally {
@@ -206,34 +235,46 @@ async function ask(op, progress) {
 
 async function run() {
   if (!sim) return;
+  // an example chosen just before is the one meant, so wait until it is here
+  for (let last = null; last !== loading; ) {
+    last = loading;
+    try {
+      await last;
+    } catch {
+      return; // the choice has reported it
+    }
+  }
   clearTimeout(typing);
+  pause();
+  outdated();
   $('notice').hidden = true;
   const began = performance.now();
   const slow = setTimeout(() => status('Running…'), 250);
   busy(true);
-  const s = await ask('run', c => status('Running…', `cycle ${c.toLocaleString('en')}`));
+  const reply = await ask('run', c => status('Running…', `cycle ${c.toLocaleString('en')}`));
   clearTimeout(slow);
-  if (!s) return;
-  if (s.ok) finished(s, performance.now() - began);
-  else refused(s);
+  if (!reply) return;
+  if (reply.summary.ok) finished(reply, performance.now() - began);
+  else refused(reply.summary);
 }
 
 function stop() {
   edition++;
   sim.stop();
   busy(false);
-  $('results').hidden = true;
   status('Stopped', 'Press Run to start again.');
 }
 
 /** After an edit: look for mistakes, and say that the results are those of the earlier text. */
 async function check() {
-  const s = await ask('check');
-  if (!s) return;
+  const reply = await ask('check');
+  if (!reply) return;
+  const s = reply.summary;
   if (!s.ok) return refused(s);
   showProblems(problemsOf(s));
-  if ($('results').hidden) status(...READY);
-  else status('Edited since the last run', 'Press Run to see what the program does now.');
+  if (recording) return status('Edited since the last run', 'Press Run to see what the program does now.');
+  showMachine(s.machine);
+  status(...READY);
 }
 
 function changed() {
@@ -243,9 +284,196 @@ function changed() {
     busy(false);
     status('Stopped', 'The program was edited during the run.');
   }
-  $('results').classList.add('stale');
+  pause();
+  outdated();
   clearTimeout(typing);
   typing = setTimeout(() => sim && check(), 350);
+}
+
+// ---- the run on the chip
+
+const n = x => x.toLocaleString('en');
+
+/** The parts that show the last run are dimmed while they do not belong to the text. */
+function outdated() {
+  fresh = false;
+  for (const id of ['view', 'pane-results', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  editors.program.executing(new Set());
+}
+
+/** The chip before a run. */
+function showMachine(machine) {
+  $('view').hidden = $('output').hidden = false;
+  chip.show(machine, null);
+  chip.draw();
+}
+
+/** No run is shown. */
+function forget() {
+  pause();
+  recording = picked = chip.picked = null;
+  outdated();
+  if (chip.machine) showMachine(chip.machine);
+  for (const id of CONTROLS) $(id).disabled = true;
+  $('scrub').value = $('scrub').max = $('cycle').value = 0;
+  $('of').textContent = '';
+  $('now').replaceChildren(el('li', { class: 'quiet' }, 'Run the program to see what each unit does.'));
+  $('vector').replaceChildren();
+  $('values').replaceChildren();
+  $('no-schedule').hidden = false;
+  $('has-schedule').hidden = true;
+}
+const CONTROLS = ['back', 'play', 'next', 'cycle', 'scrub', 'speed', 'values'];
+
+function showRun(summary, tables) {
+  recording = new Recording(summary, tables);
+  picked = chip.picked = null;
+  outdated();
+  fresh = true;
+  for (const id of ['view', 'pane-results', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of CONTROLS) $(id).disabled = false;
+  $('view').hidden = $('output').hidden = false;
+  $('no-schedule').hidden = true;
+  $('has-schedule').hidden = false;
+  chip.show(recording.machine, recording);
+  timeline.show(recording);
+  $('scrub').max = $('cycle').max = recording.last;
+  $('of').textContent = `of ${n(recording.last)}`;
+  // a problem is shown where it happens; a run without one plays
+  const [first] = summary.recording.diagnostics;
+  goto(first ? first.cycle : 0);
+  if (!first && !matchMedia('(prefers-reduced-motion: reduce)').matches) play();
+}
+
+function goto(t) {
+  if (!recording) return;
+  cycle = Math.max(0, Math.min(t, recording.last));
+  chip.cycle = cycle;
+  chip.part = 0;
+  chip.draw();
+  timeline.goto(cycle);
+  $('scrub').value = cycle;
+  if (document.activeElement !== $('cycle')) $('cycle').value = cycle;
+  showNow();
+  showValues();
+}
+
+const jump = t => {
+  pause();
+  goto(t);
+};
+
+function pause() {
+  cancelAnimationFrame(playing);
+  playing = 0;
+  $('play').textContent = 'Play';
+  if (chip.part) {
+    chip.part = 0;
+    chip.draw();
+  }
+}
+
+function play() {
+  if (!recording) return;
+  if (cycle >= recording.last) goto(0);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let at = cycle;
+  let then = performance.now();
+  $('play').textContent = 'Pause';
+  const step = time => {
+    const speed = Number($('speed').value) || Math.max(1, recording.last / 8);
+    // a tab that was in the background does not leap
+    at += Math.min(0.25, Math.max(0, time - then) / 1000) * speed;
+    then = time;
+    if (at >= recording.last) return jump(recording.last);
+    playing = requestAnimationFrame(step);
+    const whole = Math.floor(at);
+    if (whole !== cycle) goto(whole);
+    if (still || speed > 60) return;
+    chip.part = at - whole;
+    chip.draw();
+  };
+  playing = requestAnimationFrame(step);
+}
+
+/** The instructions and the waits of the cycle, in words. */
+function showNow() {
+  const { exec, texts, queueName } = recording;
+  const list = recording.executing(cycle);
+  const busy = new Set(list.map(i => exec.queue[i]));
+  if (fresh) editors.program.executing(new Set(list.map(i => exec.line[i]).filter(l => l !== NONE)));
+  const waits = [...recording.waiting(cycle)].filter(([q]) => !busy.has(q));
+  $('now').replaceChildren(
+    ...list.map(i => {
+      const line = exec.line[i];
+      const words = [el('b', {}, queueName.get(exec.queue[i])), texts[exec.text[i]]];
+      const linked = fresh && line !== NONE;
+      return el('li', {}, linked ? el('button', { class: 'link', title: `line ${line}`, onclick: () => showLine('program', line) }, ...words) : words);
+    }),
+    ...waits.map(([q, why]) => el('li', { class: 'quiet' }, el('b', {}, queueName.get(q)), `waits (${why})`)),
+    ...(list.length + waits.length ? [] : [el('li', { class: 'quiet' }, 'No instruction executes.')]),
+  );
+}
+
+const nameOf = v => `${'EW'[v.row]}:${v.stream}`;
+
+/** The list of the values on the streams, and the lanes of the one picked. */
+function showValues() {
+  const here = [...recording.flowing(cycle), ...recording.written(cycle)];
+  // while the run plays the list would change under the pointer, and nobody can read it
+  if (!playing) {
+    here.sort((a, b) => a.row - b.row || a.stream - b.stream || b.gap - a.gap);
+    $('values').replaceChildren(
+      el('option', { value: '' }, here.length ? `choose one of ${n(here.length)}` : 'none in this cycle'),
+      ...here.map(v => el('option', { value: v.value, selected: v.value === picked?.value }, `${nameOf(v)}, written in cycle ${n(v.born)}`)),
+    );
+  }
+  showVector(here.some(v => v.value === picked?.value));
+}
+
+let vectorType = 'i8';
+/** The lanes of the value picked. Wider types take the byte planes that were written beside it. */
+function showVector(here) {
+  const box = $('vector');
+  if (!picked) return box.replaceChildren();
+  const v = picked;
+  const s = recording.stream;
+  const w = width(vectorType);
+  const base = v.stream - (v.stream % w);
+  const planes = Array.from({ length: w }, (_, k) => {
+    if (base + k === v.stream) return recording.bytes(v.value);
+    for (let i = lowerBound(s.cycle, v.born); i < s.count && s.cycle[i] === v.born; i++) {
+      if (s.row[i] === v.row && s.stream[i] === base + k && s.gap[i] === v.from) return recording.bytes(s.value[i]);
+    }
+    return null;
+  });
+  const values = elements(vectorType, planes);
+  const on = cycle - v.born;
+  let where = `written in cycle ${n(v.born)}`;
+  if (on < 0) where += ', later than this one';
+  else if (!here) where += ', no longer on its stream';
+  else if (on > 0) where += `, now ${plural(on, 'register')} on`;
+  const type = el('select', { 'aria-label': 'Type', id: 'vector-type', onchange: e => ((vectorType = e.target.value), showVector(here), $('vector-type').focus()) });
+  type.append(...TYPES.map(t => el('option', { selected: t === vectorType }, t)));
+  box.replaceChildren(
+    el('p', {}, el('b', {}, w > 1 ? `${'EW'[v.row]}:${base} to ${base + w - 1}` : nameOf(v)), ' as ', type, ' ', el('span', { class: 'quiet' }, where)),
+    values ? lanes('', values) : el('p', { class: 'quiet' }, `The streams beside it carry no ${vectorType} byte planes written with it.`),
+  );
+}
+
+function pick(v) {
+  picked = chip.picked = v;
+  chip.draw();
+  showValues();
+}
+
+function tip(content, e) {
+  const t = $('tip');
+  t.hidden = !content;
+  if (!content) return;
+  t.textContent = content;
+  t.style.left = `${Math.max(4, Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 8))}px`;
+  t.style.top = `${e.clientY + 18 + t.offsetHeight > innerHeight ? e.clientY - t.offsetHeight - 10 : e.clientY + 18}px`;
 }
 
 // ---- examples
@@ -259,9 +487,11 @@ function load(project) {
   editors.program.value = project.source;
   editors.data.value = project.data;
   select($('tab-ots'));
+  forget();
   showProblems([]);
-  $('results').hidden = true;
+  $('pane-results').replaceChildren(el('p', { class: 'quiet' }, 'Run the program to see its results.'));
   status(...READY);
+  check();
 }
 
 /** Load an example. Edits it replaces can be brought back. */
@@ -302,22 +532,82 @@ const act = f => async (...a) => {
 };
 
 for (const editor of Object.values(editors)) editor.onchange = changed;
-editors.program.online = n => editors.program.reveal(n, true);
-editors.data.online = n => editors.data.reveal(n, true);
+// a line number of the program leads to the cycle its instruction executes in
+editors.program.online = line => {
+  const t = fresh ? recording.lineCycle.get(line) : undefined;
+  if (t === undefined) editors.program.reveal(line, true);
+  else jump(t);
+};
+editors.data.online = line => editors.data.reveal(line, true);
 
-const tabs = [...document.querySelectorAll('[role=tab]')];
-for (const t of tabs) {
-  t.addEventListener('click', () => select(t));
-  t.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    const other = tabs[1 - tabs.indexOf(t)];
-    other.focus();
-    select(other);
+for (const list of document.querySelectorAll('[role=tablist]')) {
+  const tabs = [...list.querySelectorAll('[role=tab]')];
+  tabs.forEach((t, k) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      const other = tabs[(k + step + tabs.length) % tabs.length];
+      other.focus();
+      select(other);
+    });
   });
 }
 
+$('play').onclick = () => (playing ? jump(cycle) : play());
+$('back').onclick = () => jump(cycle - 1);
+$('next').onclick = () => jump(cycle + 1);
+$('scrub').oninput = e => jump(Number(e.target.value));
+$('cycle').onchange = e => jump(Math.round(Number(e.target.value)) || 0);
+$('cycle').onblur = () => ($('cycle').value = cycle);
+$('values').onfocus = () => playing && jump(cycle);
+$('values').onchange = e => {
+  const id = Number(e.target.value);
+  pick(e.target.value === '' ? null : [...recording.flowing(cycle), ...recording.written(cycle)].find(v => v.value === id));
+};
+$('zoom-in').onclick = () => timeline.zoom(1.6);
+$('zoom-out').onclick = () => timeline.zoom(1 / 1.6);
+$('zoom-fit').onclick = () => timeline.fit();
+$('timeline').addEventListener('keydown', e => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  jump(cycle + step);
+});
+timeline.oncycle = jump;
+timeline.onhover = (h, e) => {
+  if (!h) return tip(null);
+  const { exec, waits, texts, reasons, queueName } = recording;
+  if (h.kind === 'exec') tip(`${texts[exec.text[h.index]]}\n${queueName.get(exec.queue[h.index])}, cycle ${n(exec.cycle[h.index])}`, e);
+  else tip(`waits (${reasons[waits.reason[h.index]]})\n${queueName.get(waits.queue[h.index])}, cycles ${n(waits.from[h.index])} to ${n(waits.to[h.index])}`, e);
+};
+chip.onhover = (h, e) => {
+  $('chip').style.cursor = h && recording ? 'pointer' : '';
+  if (!h) return tip(null);
+  if (h.kind === 'value') {
+    const v = elements('i8', [recording.bytes(h.value)]);
+    return tip(`${v.slice(0, 8).join(' ')}${v.length > 8 ? ' …' : ''}\n${nameOf(h)} as i8, written in cycle ${n(h.born)}`, e);
+  }
+  const now = recording?.executing(cycle).filter(i => recording.exec.queue[i] === h.queue.id) ?? [];
+  tip([h.queue.name, ...now.map(i => recording.texts[recording.exec.text[i]])].join('\n'), e);
+};
+chip.onpick = h => {
+  if (!recording) return;
+  pause();
+  if (h.kind === 'value') return pick(h);
+  // a queue: on to its next instruction, or round to its first
+  const { cycle: when } = recording.exec;
+  const list = recording.queueExec.get(h.queue.id) ?? [];
+  const next = list[lowerBound(list, cycle + 1, i => when[i])] ?? list[0];
+  if (next !== undefined) goto(when[next]);
+};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  chip.draw();
+  timeline.draw();
+});
+
 $('run').onclick = () => (running ? stop() : run());
-$('example').onchange = act(e => loadExample(e.target.value));
+$('example').onchange = act(e => (loading = loadExample(e.target.value)));
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();

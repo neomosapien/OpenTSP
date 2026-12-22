@@ -1,6 +1,6 @@
 // The chip as a floorplan: a cell per instruction queue, and under the units the two rows of streams with every value in
 // the register it is in at the cycle shown.
-import { palette, surface } from './util.js';
+import { cross, palette, surface } from './util.js';
 
 const HEAD = 104;
 const GAP = 22;
@@ -145,7 +145,7 @@ export class Chip {
         g.fillRect(b.x0, 0, b.x1 - b.x0, h);
       }
       g.fillStyle = c.ink;
-      g.font = `700 12px ${font}`;
+      g.font = `700 ${w < 480 ? 10 : 12}px ${font}`;
       g.textAlign = 'center';
       const wide = g.measureText(b.name).width < b.x1 - b.x0 - 2;
       g.fillText(wide ? b.name : b.name.slice(0, 3), (b.x0 + b.x1) / 2, 13, b.x1 - b.x0);
@@ -154,7 +154,8 @@ export class Chip {
       const on = busy.has(id);
       g.fillStyle = wrong.has(id) ? c.signal : on ? c.ink : c.line;
       g.fillRect(cell.x, cell.y, cell.w, cell.h);
-      if (!on && waiting.has(id)) {
+      if (wrong.has(id)) cross(g, cell.x + cell.w / 2, cell.y + cell.h / 2, Math.min(cell.w, cell.h) / 2 - 3, c['on-signal']);
+      else if (!on && waiting.has(id)) {
         g.fillStyle = c.wait;
         g.fillRect(cell.x, cell.y + cell.h - 3, cell.w, 3);
       }
@@ -178,9 +179,11 @@ export class Chip {
     g.font = `11px ${font}`;
     for (const row of [0, 1]) {
       g.fillStyle = row ? c.west : c.east;
+      g.fillRect(4, l.y(row, 0) - 14, 10, 6);
+      g.fillStyle = c.ink;
       g.textAlign = 'left';
       g.font = `700 12px ${font}`;
-      g.fillText(row ? '← W streams' : 'E streams →', 4, l.y(row, 0) - 7);
+      g.fillText(row ? '← W streams run west' : 'E streams run east →', 20, l.y(row, 0) - 7);
       g.font = `10px ${font}`;
       g.textAlign = 'right';
       for (let s = 0; s < STREAMS; s++) {

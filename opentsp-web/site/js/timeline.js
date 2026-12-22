@@ -1,10 +1,12 @@
 // Queue by cycle: when each queue executes an instruction, and when and why it waits.
 import { lowerBound } from './recording.js';
-import { palette, surface } from './util.js';
+import { cross, palette, surface } from './util.js';
 
 const ROW = 18;
 const HEAD = 24;
 const LABEL = 92;
+/** The tallest view; more queues scroll. */
+const TALL = 300;
 
 /** A round tick distance of at least `min` cycles. */
 export function tick(min) {
@@ -17,10 +19,11 @@ export class Timeline {
   #scale = 1; // pixels per cycle
   #fitted = true;
 
-  constructor(box, canvas, spacer) {
+  /** `rows` holds the canvas and is as tall as all queues; `box` scrolls it, and the canvas stays in view. */
+  constructor(box, canvas, rows) {
     this.box = box;
     this.canvas = canvas;
-    this.spacer = spacer;
+    this.rows = rows;
     this.recording = null;
     this.cycle = 0;
     this.oncycle = () => {};
@@ -47,7 +50,7 @@ export class Timeline {
     let drag = false;
     const set = e => this.oncycle(Math.round(Math.max(0, Math.min(this.recording?.last ?? 0, this.#at(e) - 0.5))));
     canvas.addEventListener('pointerdown', e => {
-      if (!this.recording || e.button) return;
+      if (!this.recording || e.button || e.offsetX < LABEL) return;
       drag = true;
       canvas.setPointerCapture(e.pointerId);
       set(e);
@@ -110,7 +113,9 @@ export class Timeline {
 
   show(recording) {
     this.recording = recording;
-    this.spacer.style.height = `${HEAD + (recording?.queues.length ?? 0) * ROW + 4}px`;
+    const all = HEAD + recording.queues.length * ROW + 4;
+    this.rows.style.height = `${all}px`;
+    this.box.style.height = this.canvas.style.height = `${Math.min(all, TALL)}px`;
     this.box.scrollTop = 0;
     this.fit();
   }
@@ -189,8 +194,14 @@ export class Timeline {
         g.fillStyle = c.ink;
         g.fillRect(at, y + 3, bar, ROW - 7);
       }
-      g.fillStyle = c.signal;
-      for (const t of wrong.get(q) ?? []) if (t >= this.#from - 1 && t <= end) g.fillRect(x(t), y + 3, Math.max(3, bar), ROW - 7);
+      for (const t of wrong.get(q) ?? []) {
+        if (t < this.#from - 1 || t > end) continue;
+        const middle = x(t) + bar / 2;
+        g.fillStyle = c.paper;
+        const cover = Math.max(12, bar + 1);
+        g.fillRect(middle - cover / 2, y + 2, cover, ROW - 4);
+        cross(g, middle, y + ROW / 2 - 0.5, 4, c.signal);
+      }
       g.restore();
       g.fillStyle = c.ink;
       g.font = `12px ${font}`;
@@ -200,8 +211,17 @@ export class Timeline {
 
     const at = x(this.cycle);
     if (at >= LABEL - 1 && at <= w) {
-      g.fillStyle = c.signal;
-      g.fillRect(at + Math.min(this.#scale, bar) / 2 - 0.75, HEAD - 8, 1.5, h);
+      const middle = at + Math.min(this.#scale, bar) / 2;
+      const words = this.cycle.toLocaleString('en');
+      g.font = `700 11px ${font}`;
+      g.textAlign = 'center';
+      const wide = g.measureText(words).width + 8;
+      const flag = Math.min(middle, w - wide / 2);
+      g.fillStyle = c.ink;
+      g.fillRect(middle - 0.75, 16, 1.5, h);
+      g.fillRect(flag - wide / 2, 1, wide, 16);
+      g.fillStyle = c.paper;
+      g.fillText(words, flag, 13);
     }
   }
 }

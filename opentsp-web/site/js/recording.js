@@ -97,8 +97,9 @@ export class Recording {
       flow,
       end(this.memory.time, this.memory.count),
     );
+    // the cycle in which the room ran out is not whole, those before it are
     const cut = summary.recording.truncated_at;
-    if (cut !== null) this.last = Math.min(this.last, cut);
+    if (cut !== null) this.last = Math.max(0, Math.min(this.last, cut - 1));
   }
 
   /** The indices of the instructions executed in cycle `t`. */
@@ -133,36 +134,6 @@ export class Recording {
       out.push({ row: s.row[i], stream: s.stream[i], gap: s.gap[i], born: t, from: s.gap[i], value: s.value[i] });
     }
     return out;
-  }
-
-  /** The words of a slice after cycle `t`: address -> {value, time}; time 0 is a word loaded before the run. */
-  sram(slice, t) {
-    const m = this.memory;
-    const out = new Map();
-    for (let i = 0; i < m.count && m.time[i] <= t + 1; i++) {
-      if (m.slice[i] === slice) out.set(m.addr[i], { value: m.value[i], time: m.time[i] });
-    }
-    return new Map([...out].sort((a, b) => a[0] - b[0]));
-  }
-
-  /** The slices that ever hold a recorded word. */
-  get slices() {
-    return [...new Set(this.memory.slice)].sort((a, b) => a - b);
-  }
-
-  /** The cycles in which something executes, commits or is written, next to `t` in direction `dir`. */
-  nextEvent(t, dir) {
-    const keys = [
-      [this.exec.cycle, 0],
-      [this.stream.cycle, 0],
-    ];
-    const found = keys.map(([list]) => {
-      if (dir > 0) return list[lowerBound(list, t + 1)];
-      return list[lowerBound(list, t) - 1];
-    });
-    const known = found.filter(c => c !== undefined);
-    if (!known.length) return dir > 0 ? this.last : 0;
-    return dir > 0 ? Math.min(...known) : Math.max(...known);
   }
 
   /** The bytes of value `i`, one per lane. */

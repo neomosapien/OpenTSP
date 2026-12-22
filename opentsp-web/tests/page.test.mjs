@@ -1,4 +1,4 @@
-// The built site in Chromium: it loads, runs programs, shows their results and says what is wrong and where.
+// The built site in Chromium: it loads, runs programs, shows results, cycles and schedule, and says what is wrong and where.
 // Needs Playwright and its browser. OPENTSP_SHOTS=DIR also writes screenshots.
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -71,6 +71,8 @@ async function open(t, options = {}, url = base) {
 }
 
 const says = (page, words) => page.waitForFunction(w => document.getElementById('status').textContent.includes(w), words);
+/** The page shows the results of the text as it is, no longer those of an earlier one. */
+const fresh = page => page.waitForFunction(() => !document.querySelector('.stale'));
 const shot = async (page, name, options = {}) => shots && (await page.screenshot({ path: join(shots, `${name}.png`), ...options }));
 const edit = async (page, from, to) => {
   const source = await page.inputValue('#source');
@@ -87,11 +89,12 @@ const caretLine = (page, id) =>
 test('the first example runs and shows its result', async t => {
   const page = await open(t);
   await shot(page, '1-ready');
-  assert.equal(await page.isVisible('#results'), false);
+  assert.equal(await page.isDisabled('#play'), true);
+  assert.match(await page.textContent('#pane-results'), /^Run the program/);
   await page.click('#run');
   await says(page, 'Ran 17 cycles. Every result is as expected');
-  assert.match(await page.textContent('#results'), /44:0x9.*as expected.*100.*101.*115/s);
-  assert.equal(await page.isVisible('#problems'), false);
+  assert.match(await page.textContent('#pane-results'), /44:0x9.*as expected.*100.*101.*115/s);
+  assert.equal(await page.isVisible('#pane-problems'), false);
   await shot(page, '2-add');
 });
 
@@ -101,17 +104,17 @@ test('an edited program gives another result, and the keyboard runs it', async t
   await says(page, 'as expected');
   await edit(page, 'add.i8', 'sub.i8');
   await says(page, 'Edited since the last run');
-  assert.match(await page.getAttribute('#results', 'class'), /stale/);
+  assert.match(await page.getAttribute('#pane-results', 'class'), /stale/);
   await page.press('#source', 'Control+Enter');
   await says(page, 'A result is not the expected one');
-  assert.match(await page.textContent('#results'), /differs, first in lane 0.*got.*-100.*expected.*100/s);
-  assert.equal(await page.locator('#results .wrong').count(), 16);
+  assert.match(await page.textContent('#pane-results'), /differs, first in lane 0.*got.*-100.*expected.*100/s);
+  assert.equal(await page.locator('#pane-results .wrong').count(), 16);
   await shot(page, '3-wrong');
   await page.click('#tab-data');
   await page.fill('#sheet', 'x = i8 5\ny = i8 3\nshow 44:0x9 as i8\n');
   await page.click('#run');
-  await says(page, 'Ran 17 cycles');
-  assert.match(await page.textContent('#result-list'), /^44:0x9i8(2){16}$/);
+  await fresh(page);
+  assert.match(await page.textContent('#pane-results'), /^44:0x9i8(2){16}$/);
 });
 
 test('a run-time problem is explained at its line, and the repair makes it right', async t => {
@@ -120,13 +123,18 @@ test('a run-time problem is explained at its line, and the repair makes it right
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
   await page.click('#run');
   await says(page, '2 problems; a result is not the expected one');
-  assert.match(await page.textContent('#problem-list li'), /line 21.*cycle 10, VXM\[0\].*OTS-E-TIM-001.*too early or too late/s);
+  assert.match(await page.textContent('#problem-list li'), /line 21.*cycle 10.*VXM\[0\].*OTS-E-TIM-001.*too early or too late/s);
+  // the page stands at the first problem
+  assert.equal(await page.inputValue('#cycle'), '10');
+  assert.equal(await page.textContent('#play'), 'Play');
   await shot(page, '4-late');
+  await page.click('#problem-list li:nth-child(2) .link:text("cycle 15")');
+  assert.equal(await page.inputValue('#cycle'), '15');
   await page.click('#problem-list .link');
   assert.match(await caretLine(page, '#source'), /add\.i8/);
   await edit(page, 'bundle @cycle=8', 'bundle @cycle=7');
   await says(page, 'Edited since the last run');
-  assert.equal(await page.isVisible('#problems'), false);
+  assert.equal(await page.isVisible('#pane-problems'), false);
   await page.click('#run');
   await says(page, 'Every result is as expected');
 });
@@ -170,6 +178,18 @@ test('an example does not lose the edits it replaces', async t => {
   await page.waitForSelector('#notice', { state: 'hidden' });
 });
 
+test('Run waits for the example that was chosen just before', async t => {
+  const page = await open(t);
+  await page.route('**/examples/late.*', async r => {
+    await new Promise(done => setTimeout(done, 400));
+    await r.continue();
+  });
+  await page.selectOption('#example', 'late');
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles with 2 problems');
+  assert.match(await page.inputValue('#source'), /^; late/);
+});
+
 test('every example runs, and the simulator is not surprised by any', async t => {
   const page = await open(t);
   const listed = JSON.parse(readFileSync(join(site, 'examples/index.json')));
@@ -178,8 +198,8 @@ test('every example runs, and the simulator is not surprised by any', async t =>
   const special = { late: /2 problems; a result is not/, timing: /4 problems/, banks: /2 problems/, rotate: /1 problem;/, host: /^Ran 312 cycles\w/, refused: /mistake in line 7/ };
   for (const { id } of listed) {
     await page.selectOption('#example', id);
-    // the page is ready again once the example is loaded; a big one is checked by the click below
-    await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Ready'));
+    // the page is ready again once the example is loaded, or names its mistake
+    await page.waitForFunction(() => /^(Ready|The)/.test(document.getElementById('status').textContent));
     await page.click('#run');
     await page.waitForFunction(() => /^(Ran|The)/.test(document.getElementById('status').textContent));
     assert.match(await page.textContent('#status'), special[id] ?? /^Ran [\d,]+ cycles\. Every result is as expected/, id);
@@ -208,6 +228,131 @@ test('Stop ends a long run, an edit does too, and the next run works', async t =
   await says(page, 'Ran 17 cycles');
 });
 
+/** Stop at cycle `t`, as the slider does. */
+const scrub = (page, t) =>
+  page.$eval('#scrub', (e, v) => {
+    e.value = v;
+    e.dispatchEvent(new Event('input'));
+  }, t);
+/** Where register `r` of a stream is on the floorplan. */
+const spot = async (page, row, stream, r) => {
+  await page.locator('#chip').scrollIntoViewIfNeeded();
+  const b = await page.locator('#chip').boundingBox();
+  const lane = (b.height - 152) / 64;
+  return [b.x + 30 + (r + 0.5) * ((b.width - 36) / 45), b.y + 126 + row * (32 * lane + 22) + (stream + 0.5) * lane];
+};
+
+test('the cycles of a run: buttons, slider, number and play', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  // without animation the run stands at its first cycle
+  assert.equal(await page.inputValue('#cycle'), '0');
+  assert.match(await page.textContent('#now'), /MEM\[4\]read 0x10, E:0, 0x0.*MEM\[5\]/);
+  assert.deepEqual(await page.locator('#pane-ots .code .line.now').allTextContents(), ['  MEM[4]: read x, E:0, 0x0', '  MEM[5]: read y, E:4, 0x0']);
+  await page.click('#next');
+  assert.equal(await page.inputValue('#scrub'), '1');
+  await page.click('#back');
+  await page.click('#back');
+  assert.equal(await page.inputValue('#cycle'), '0');
+  await scrub(page, 9);
+  assert.match(await page.textContent('#now'), /^VXM\[0\]add\.i8 E:8, E:0, E:4$/);
+  await page.fill('#cycle', '99');
+  await page.press('#cycle', 'Enter');
+  await page.click('#tab-data');
+  assert.equal(await page.inputValue('#cycle'), '16');
+  assert.equal(await page.inputValue('#scrub'), '16');
+  await page.click('#tab-ots');
+  await page.selectOption('#speed', '20');
+  await page.click('#play');
+  await page.waitForFunction(() => Number(document.getElementById('scrub').value) > 3);
+  await page.waitForFunction(() => document.getElementById('scrub').value === '16' && document.getElementById('play').textContent === 'Play');
+  // a line number leads to the cycle of its instruction
+  await page.click('#pane-ots .gutter >> text="25"');
+  assert.equal(await page.inputValue('#cycle'), '15');
+});
+
+test('a run plays by itself, and an edit stops and dims it', async t => {
+  const page = await open(t);
+  await page.click('#run');
+  await page.waitForFunction(() => Number(document.getElementById('scrub').value) > 1);
+  assert.equal(await page.textContent('#play'), 'Pause');
+  await edit(page, 'add.i8', 'sub.i8');
+  assert.equal(await page.textContent('#play'), 'Play');
+  assert.match(await page.getAttribute('#view', 'class'), /stale/);
+  assert.equal(await page.locator('#pane-ots .line.now').count(), 0);
+  await page.selectOption('#example', 'chain');
+  await says(page, 'Ready');
+  assert.equal(await page.isDisabled('#play'), true);
+  assert.equal((await page.getAttribute('#view', 'class')) ?? '', '');
+});
+
+test('a value is where the program says it is, and shows its lanes', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  await scrub(page, 9);
+  // both operands are in the register the VXM reads, 21 from the west edge
+  for (const [stream, words] of [[0, '0 1 2 3 4 5 6 7 …\nE:0'], [4, '100 100 100 100 100 100 100 100 …\nE:4']]) {
+    await page.mouse.move(...(await spot(page, 0, stream, 21)));
+    assert((await page.textContent('#tip')).startsWith(words), await page.textContent('#tip'));
+  }
+  await page.mouse.move(...(await spot(page, 0, 0, 24)));
+  assert.equal(await page.isVisible('#tip'), false);
+  await page.mouse.click(...(await spot(page, 0, 0, 21)));
+  assert.match(await page.textContent('#vector'), /^E:0 as .*written in cycle 5, now 4 registers on/);
+  await shot(page, '8-value');
+  await scrub(page, 2);
+  assert.match(await page.textContent('#vector'), /later than this one/);
+  await scrub(page, 13);
+  // the same from the list, with the keyboard
+  await page.selectOption('#values', { label: 'E:8, written in cycle 12' });
+  assert.match(await page.textContent('#vector'), /^E:8 as .*now 1 register on.*100.*101.*115$/);
+});
+
+test('the schedule shows every queue and leads to its cycles', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.selectOption('#example', 'matmul');
+  await says(page, 'Ready');
+  await page.click('#run');
+  await says(page, 'Ran 109 cycles');
+  await page.click('#tab-schedule');
+  const box = async () => page.locator('#schedule').boundingBox();
+  let b = await box();
+  // the first row is MEM[0], which reads in cycle 6
+  const x = t => b.x + 92 + (t + 0.5) * ((b.width - 100) / 109);
+  await page.mouse.move(x(6), b.y + 33);
+  assert.equal(await page.textContent('#tip'), 'read 0x10, W:0, 0x0\nMEM[0], cycle 6');
+  await page.mouse.click(x(30), b.y + 33);
+  assert.equal(await page.inputValue('#cycle'), '30');
+  assert.match(await page.textContent('#now'), /MXM\[0\]\.LWlw\.i8 W:0/);
+  await shot(page, '9-schedule');
+  await page.press('#timeline', 'ArrowRight');
+  assert.equal(await page.inputValue('#cycle'), '31');
+  await page.click('#zoom-in');
+  await page.click('#zoom-fit');
+  b = await box();
+  await page.mouse.click(x(100), b.y + 33);
+  assert.equal(await page.inputValue('#cycle'), '100');
+});
+
+test('a run too long to record says where the picture ends', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.click('#tab-data');
+  await page.fill('#sheet', '');
+  await page.click('#tab-ots');
+  // 65,535 rounds of 16 reads: more than the recording holds
+  await page.fill('#source', LONG.replace(/0xffff/, '0x10'));
+  await page.click('#run');
+  await page.waitForFunction(() => /^Ran/.test(document.getElementById('status').textContent), null, { timeout: 60_000 });
+  assert.match(await page.textContent('#status'), /too long to show in full: the chip and the schedule end at cycle [\d,]+/);
+  const last = Number(await page.getAttribute('#scrub', 'max'));
+  assert(last > 100_000, `ends at ${last}`);
+  // the last cycle shown is a whole one
+  await scrub(page, last);
+  assert.match(await page.textContent('#now'), /MEM\[4\]read/);
+});
+
 test('it fits a phone, in the dark too', async t => {
   const page = await open(t, { viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
   await page.selectOption('#example', 'late');
@@ -216,6 +361,7 @@ test('it fits a phone, in the dark too', async t => {
   await says(page, '2 problems');
   const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert(content <= view, `${content} px wide in ${view}`);
+  await page.click('#tab-schedule');
   await shot(page, '7-phone', { fullPage: true });
 });
 

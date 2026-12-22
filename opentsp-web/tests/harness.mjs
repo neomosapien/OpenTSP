@@ -50,6 +50,18 @@ export function cases() {
 
 export const config = profile => join(root, 'opentsp-arch-spec/config', `${profile}.json`);
 
+export const budget = c => c.json.budget?.cycles ?? 1 << 20;
+
+/** The case as the page runs it. */
+export function browser(m, c) {
+  const { summary } = m.call('open', { kind: 'case' }, [c.bytes, c.source]);
+  if (!summary.ok) throw new Error(summary.error?.message);
+  const builtin = ['ref', 'mini'].includes(c.json.profile);
+  const request = { source: summary.source, data: summary.data, max_cycles: budget(c), trace: true };
+  if (!builtin) request.config = readFileSync(config(c.json.profile), 'utf8');
+  return { request, ...m.call('run', request) };
+}
+
 /** Run a program with `input` on its standard input. */
 export function execute(program, args, input) {
   return new Promise((done, fail) => {

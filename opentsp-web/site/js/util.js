@@ -37,12 +37,24 @@ export function palette(element) {
   const probe = el('span', { hidden: true });
   element.append(probe);
   const out = {};
-  for (const name of ['ink', 'soft', 'faint', 'line', 'paper', 'panel', 'east', 'west', 'signal', 'wait']) {
+  for (const name of ['ink', 'soft', 'faint', 'line', 'paper', 'panel', 'east', 'west', 'signal', 'on-signal', 'wait']) {
     probe.style.color = `var(--${name})`;
     out[name] = getComputedStyle(probe).color;
   }
   probe.remove();
   return out;
+}
+
+/** A small cross: a problem is never told by its colour alone. */
+export function cross(g, x, y, r, colour) {
+  g.strokeStyle = colour;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(x - r, y - r);
+  g.lineTo(x + r, y + r);
+  g.moveTo(x + r, y - r);
+  g.lineTo(x - r, y + r);
+  g.stroke();
 }
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;

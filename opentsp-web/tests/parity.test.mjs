@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
-import { Module, cases, config, execute, root } from './harness.mjs';
+import { Module, browser, budget, cases, config, execute, root } from './harness.mjs';
 
 const tool = name => {
   const path = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'release', name);
@@ -14,18 +14,6 @@ const tool = name => {
 };
 const assembler = tool('ots-asm');
 const simulator = tool('tsp-iss');
-
-const budget = c => c.json.budget?.cycles ?? 1 << 20;
-
-/** The case as the page runs it. */
-function browser(m, c) {
-  const { summary } = m.call('open', { kind: 'case' }, [c.bytes, c.source]);
-  assert(summary.ok, summary.error?.message);
-  const builtin = ['ref', 'mini'].includes(c.json.profile);
-  const request = { source: summary.source, data: summary.data, max_cycles: budget(c), trace: true };
-  if (!builtin) request.config = readFileSync(config(c.json.profile), 'utf8');
-  return { request, ...m.call('run', request) };
-}
 
 async function native(program, args, input = '') {
   const r = await execute(program, args, input);
