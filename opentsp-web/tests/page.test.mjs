@@ -1,5 +1,6 @@
-// The built site in Chromium: it loads, runs programs, shows results, cycles and schedule, and says what is wrong and where.
-// Needs Playwright and its browser. OPENTSP_SHOTS=DIR also writes screenshots.
+// The built site in a browser: it loads, runs programs, shows results, cycles and schedule, and says what is wrong and where.
+// Programs arrive from links and files and leave as such. Needs Playwright and its browser: Chromium, or the one named by
+// OPENTSP_BROWSER (firefox, webkit). OPENTSP_SHOTS=DIR also writes screenshots.
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -8,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import test, { after, before } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { execute, root, site } from './harness.mjs';
+import { Module, execute, root, site } from './harness.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const engine = createRequire(import.meta.url)('playwright')[process.env.OPENTSP_BROWSER ?? 'chromium'];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const shots = process.env.OPENTSP_SHOTS;
 
@@ -42,7 +43,7 @@ before(async () => {
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   base = `http://127.0.0.1:${server.address().port}/`;
-  browser = await chromium.launch();
+  browser = await engine.launch();
 });
 
 after(async () => {
@@ -51,7 +52,7 @@ after(async () => {
 });
 
 /** A fresh page, ready to run. Any script error or request to another place fails the test that opened it. */
-async function open(t, options = {}, url = base) {
+async function open(t, options = {}, url = base, fragment = '') {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
@@ -65,8 +66,8 @@ async function open(t, options = {}, url = base) {
     await context.close();
     assert.deepEqual(errors, []);
   });
-  await page.goto(url);
-  await says(page, 'Ready to run');
+  await page.goto(url + fragment);
+  await page.waitForFunction(() => !document.getElementById('run').disabled);
   return page;
 }
 
@@ -353,6 +354,165 @@ test('a run too long to record says where the picture ends', async t => {
   assert.match(await page.textContent('#now'), /MEM\[4\]read/);
 });
 
+const notice = page => page.textContent('#notice');
+/** The link the button makes, which is also in the address. */
+const link = async page => {
+  await page.click('#share');
+  await page.waitForFunction(() => location.hash);
+  await page.waitForSelector('#notice:not([hidden])');
+  return page.url();
+};
+/** The bytes of the file an entry of the Save menu gives, and its name. */
+async function saved(page, kind) {
+  await page.click('#save summary');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click(`[data-save="${kind}"]`)]);
+  return { name: d.suggestedFilename(), bytes: readFileSync(await d.path()) };
+}
+
+test('a link carries an edited program and its data, and an example by its name', async t => {
+  const page = await open(t);
+  assert.match(await link(page), /#example=add$/);
+  await page.selectOption('#example', 'late');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late') && !location.hash);
+  assert.match(await link(page), /#example=late$/);
+  await page.fill('#source', (await page.inputValue('#source')).replace('; late:', '; mine & <b>:'));
+  assert(!page.url().includes('#'), 'the address still names the example');
+  await page.click('#tab-data');
+  await page.fill('#sheet', 'x = i8 5\ny = i8 3\n');
+  const url = await link(page);
+  assert.match(url, /#p=[\w-]+$/);
+  const [source, data] = [await page.inputValue('#source'), await page.inputValue('#sheet')];
+  // the program does not reach the server: the test fails on a request to another place, and the server saw no fragment
+  const other = await open(t, {}, base, url.slice(base.length));
+  assert.equal(await other.inputValue('#source'), source);
+  assert.equal(await other.inputValue('#sheet'), data);
+  assert.equal(await other.inputValue('#example'), '');
+  // it waits for its reader to run it
+  await says(other, 'Ready to run');
+  await other.click('#run');
+  await says(other, 'Ran 17 cycles with 2 problems');
+  // another link in the same tab
+  await other.evaluate(() => (location.hash = '#example=chain'));
+  await other.waitForFunction(() => document.getElementById('example').value === 'chain');
+  await shot(page, '10-link');
+});
+
+test('a damaged link says so and leaves a page that works', async t => {
+  const page = await open(t, {}, base, '#p=AAAA');
+  assert.match(await notice(page), /damaged or was cut short.*first example/);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  const { source, data } = { source: await page.inputValue('#source'), data: await page.inputValue('#sheet') };
+  await page.evaluate(() => (location.hash = '#example=nothing'));
+  await says(page, 'There is no such example');
+  assert.deepEqual([await page.inputValue('#source'), await page.inputValue('#sheet')], [source, data]);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+});
+
+test('what is saved is what the simulator gives, and opens again', async t => {
+  const page = await open(t);
+  await edit(page, 'add.i8', 'sub.i8');
+  const source = await page.inputValue('#source');
+  const sheet = await page.inputValue('#sheet');
+  await page.click('#run');
+  await says(page, 'A result is not the expected one');
+  const files = {};
+  for (const kind of ['ots', 'txt', 'elf', 'input.txt', 'trace.txt']) {
+    const f = await saved(page, kind);
+    assert.equal(f.name, `add.${kind}`);
+    files[kind] = f.bytes;
+  }
+  await says(page, 'A result is not the expected one'); // the run stays in view
+  assert.equal(await page.locator('.stale').count(), 0);
+  assert.equal(String(files.ots), source);
+  assert.equal(String(files.txt), sheet);
+  const m = new Module();
+  const r = m.call('run', { source, data: sheet, trace: true });
+  assert(files['input.txt'].equals(r.input) && files['trace.txt'].equals(r.output));
+  assert.match(String(files['trace.txt']), /^T /m);
+  assert(files.elf.equals(m.call('object', { source, data: sheet }).output));
+
+  // both texts together, then the object alone
+  await page.selectOption('#example', 'chain');
+  await page.waitForFunction(() => !document.getElementById('source').value.includes('sub.i8'));
+  const text = (name, buffer) => ({ name, mimeType: 'application/octet-stream', buffer });
+  await page.setInputFiles('#files', [text('mine.txt', files.txt), text('mine.ots', files.ots)]);
+  await page.waitForFunction(() => document.getElementById('source').value.includes('sub.i8'));
+  assert.equal(await page.inputValue('#sheet'), sheet);
+  assert.equal(await page.inputValue('#example'), '');
+  assert.equal((await saved(page, 'ots')).name, 'mine.ots');
+  await page.setInputFiles('#files', [text('mine.elf', files.elf)]);
+  await page.waitForFunction(() => !document.getElementById('source').value.includes('; Slices'));
+  assert.match(await page.inputValue('#source'), /VXM\[0\]: sub\.i8/);
+  // a sheet alone belongs to the program that is here
+  await page.setInputFiles('#files', [text('more.txt', files.txt)]);
+  await page.waitForFunction(() => document.getElementById('sheet').value.includes('expect'));
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles. A result is not the expected one');
+  await page.setInputFiles('#files', [text('photo.png', Buffer.from('no'))]);
+  await says(page, 'The page opens programs (.ots)');
+});
+
+test('weights fill the names of the program, and files can be dropped', async t => {
+  const page = await open(t);
+  const lines = await page.inputValue('#sheet');
+  const weights = readFileSync(join(root, 'opentsp-sw-toolchain/crates/ots-asm/tests/data/example_mini.safetensors'));
+  const names = new Module().call('open', { kind: 'weights' }, [weights]).summary.data.trim().split('\n').map(l => l.split(' ')[0]);
+  await page.click('#tab-data');
+  await page.fill('#sheet', `${names[0]} = i8 1\n${lines}`);
+  const drop = async (type, bytes) => {
+    const data = await page.evaluateHandle(b => {
+      const d = new DataTransfer();
+      d.items.add(new File([new Uint8Array(b)], 'w.safetensors'));
+      return d;
+    }, [...bytes]);
+    await page.dispatchEvent('main', type, { dataTransfer: data });
+  };
+  await drop('dragover', weights);
+  assert.equal(await page.isVisible('#drop'), true);
+  await drop('drop', weights);
+  await page.waitForFunction(name => document.getElementById('sheet').value.startsWith(`${name} = hex`), names[0]);
+  assert.equal(await page.isVisible('#drop'), false);
+  const sheet = (await page.inputValue('#sheet')).split('\n');
+  for (const name of names) assert.equal(sheet.filter(l => l.startsWith(`${name} =`)).length, 1, name);
+});
+
+test('the browser asks before edits are lost, and not after they are saved', async t => {
+  const page = await open(t);
+  let asked = 0;
+  page.on('dialog', async d => {
+    asked++;
+    await d.accept();
+  });
+  const again = async () => {
+    await page.reload();
+    await page.waitForFunction(() => !document.getElementById('run').disabled);
+  };
+  await page.click('#run');
+  await again();
+  assert.equal(asked, 0);
+  await edit(page, 'add.i8', 'sub.i8');
+  await again();
+  assert.equal(asked, 1);
+  await edit(page, 'add.i8', 'sub.i8');
+  await link(page);
+  await again();
+  assert.equal(asked, 1);
+  assert.match(await page.inputValue('#source'), /sub\.i8/);
+});
+
+test('an example that does not arrive does not block the page', async t => {
+  const page = await open(t);
+  await page.route('**/examples/basic.vxm_chain.mini.case.json', r => r.fulfill({ status: 200, body: 'no case' }));
+  await page.selectOption('#example', 'chain');
+  await says(page, 'That did not work');
+  await page.selectOption('#example', 'add');
+  await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Ready'));
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+});
+
 test('it fits a phone, in the dark too', async t => {
   const page = await open(t, { viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
   await page.selectOption('#example', 'late');
@@ -378,4 +538,8 @@ test('the one-file build runs from disk without a server', async t => {
   await says(page, 'Ready');
   await page.click('#run');
   await says(page, 'Ran 10,558 cycles. Every result is as expected');
+  await page.selectOption('#example', 'late');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
+  await link(page);
+  assert.match(await notice(page), /works only here/);
 });

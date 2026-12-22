@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>OpenTSP playground</title>
-<meta name="description" content="Write a scheduled program for the OpenTSP tensor streaming processor run it on the instruction-set simulator in this tab, and watch every value travel across the chip.">
+<meta name="description" content="Write a scheduled program for the OpenTSP tensor streaming processor, run it on the instruction-set simulator in this tab, and watch every value travel across the chip.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e4002b' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23fff' d='M4 7h14v4H4zm10 7h14v4H14zM7 21h12v4H7z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -13,6 +13,21 @@
   <h1>OpenTSP playground</h1>
   <label class="pick"><span class="hidden">Example</span><select id="example" disabled></select></label>
   <button id="run" class="primary" title="Ctrl+Enter or ⌘+Enter" disabled>Run</button>
+  <div class="actions">
+    <button id="open" title="Open .ots, .txt, .elf or .safetensors files, or drop them on the page" disabled>Open</button>
+    <details id="save">
+      <summary>Save</summary>
+      <div class="menu">
+        <button data-save="ots">Program <small>.ots</small></button>
+        <button data-save="txt">Data sheet <small>.txt</small></button>
+        <button data-save="elf">Object <small>.elf</small></button>
+        <button data-save="input.txt">Simulator input <small>.txt</small></button>
+        <button data-save="trace.txt">Simulator output with trace <small>.txt</small></button>
+      </div>
+    </details>
+    <button id="share" title="Copy a link that holds the program and its data" disabled>Copy link</button>
+    <input type="file" id="files" multiple hidden aria-label="Files to open">
+  </div>
 </header>
 <main>
   <section class="left" aria-label="Sources">
@@ -83,6 +98,7 @@
     </div>
   </section>
 </main>
+<p id="drop" class="drop" hidden>Drop the files to open them</p>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <script type="module" src="js/app.js"></script>
 <noscript>This page runs a simulator in the browser and needs JavaScript and WebAssembly.</noscript>

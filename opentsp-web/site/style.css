@@ -58,6 +58,17 @@ h1 { font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
 .pick { flex: 0 1 360px; }
 .pick select { width: 100%; }
 .primary { background: var(--signal); border-color: var(--signal); color: var(--on-signal); font-weight: 700; min-width: 76px; }
+button:has(small) small { margin-inline-start: 6px; }
+.actions { display: flex; gap: 6px; margin-inline-start: auto; }
+#save { position: relative; }
+#save summary { display: flex; align-items: center; justify-content: center; white-space: pre; list-style: none; min-height: 34px; padding: 4px 12px; border: 1px solid var(--faint); cursor: pointer; }
+#save summary::-webkit-details-marker { display: none; }
+#save summary::after { content: " ▾"; }
+#save summary:hover, #save[open] summary { border-color: var(--ink); }
+.menu { position: absolute; z-index: 8; inset-inline-end: 0; top: calc(100% + 4px); display: grid; width: max-content; background: var(--paper); border: 1px solid var(--ink); }
+.menu button { border: 0; text-align: start; min-height: 40px; }
+.menu button:hover { background: var(--panel); }
+.drop { position: fixed; z-index: 10; inset: 12px; margin: 0; display: grid; place-content: center; border: 4px dashed var(--ink); background: color-mix(in srgb, var(--paper) 88%, transparent); font-size: 22px; font-weight: 700; pointer-events: none; }
 small { color: var(--soft); font-size: 13px; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr); }
@@ -70,6 +81,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340p
 .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .note { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .note p { margin: 0 0 4px; }
+.note input { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; background: var(--paper); border: 1px solid var(--faint); }
 .note td { padding: 1px 16px 1px 0; vertical-align: baseline; }
 
 .editor { flex: 1; min-height: 0; display: flex; overflow: hidden; font: 13px/20px var(--mono); }
@@ -168,7 +180,10 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340p
   .moment > div { height: 120px; }
   .editor textarea { font-size: 16px; }
   .editor { font-size: 16px; }
-  button, select { min-height: 44px; }
+  .actions { flex: 1 1 100%; order: 2; margin: 0; }
+  .actions > * { flex: 1; text-align: center; }
+  .menu { inset-inline: 50% auto; transform: translateX(-50%); }
+  button, select, #save summary { min-height: 44px; }
   .link { min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

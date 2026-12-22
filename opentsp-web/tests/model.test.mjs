@@ -45,12 +45,17 @@ test('lanes read as the types of the data sheet', () => {
 });
 
 test('a project survives its link', async () => {
-  const p = { source: '; é\n'.repeat(3000), data: 'x = i8 1', config: '{}' };
+  const p = { source: '; é\n'.repeat(3000), data: 'x = i8 1' };
   const packed = await pack(p);
   assert.match(packed, /^[\w-]+$/);
   assert.deepEqual(await unpack(packed), p);
-  assert.equal((await unpack(await pack({ source: 'a', data: 'b' }))).config, null);
+  assert.deepEqual(await unpack(await pack({ source: 'a', data: '' })), { source: 'a', data: '' });
+  await assert.rejects(unpack(await pack({ source: 'a' })), /no program/);
   await assert.rejects(unpack('AAAA'));
+  await assert.rejects(unpack(packed.slice(0, -20)));
+  // a short link that unpacks to 40 MB
+  const bomb = await new Response(new Blob([new Uint8Array(40 << 20)]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  await assert.rejects(unpack(Buffer.from(bomb).toString('base64url')), /too large/);
 });
 
 test('highlighting keeps the text and escapes it', () => {

@@ -3,13 +3,19 @@
 import { Chip } from './chip.js';
 import { Editor } from './editor.js';
 import { NONE, Recording, lowerBound } from './recording.js';
+import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
 import { Timeline } from './timeline.js';
 import { TYPES, elements, width } from './values.js';
-import { $, el, plural } from './util.js';
+import { $, download, el, plural } from './util.js';
 
 const LANES_SHOWN = 64;
 const PROBLEMS_SHOWN = 200;
+/** The longest link: programs that pass links on cut longer ones. */
+const LINK_LONGEST = 60_000;
+/** The most bytes of files to open, and of text in the editors. */
+const FILES_LARGEST = 64 << 20;
+const TEXT_LARGEST = 8 << 20;
 
 /** Where the page's files come from; the one-file build brings its own. */
 const files = globalThis.OPENTSP_FILES ?? {
@@ -48,12 +54,18 @@ let cycle = 0;
 /** The value on a stream whose lanes are shown. */
 let picked = null;
 let playing = 0;
-/** The example on its way, as a promise. */
+/** What is on its way into the editors, as a promise, or null. */
 let loading = null;
 let reference = { diagnostics: {}, lints: {} };
 let catalogue = [];
-/** The example as it was loaded, to know whether the text was edited. */
-let loaded = { source: '', data: '' };
+/** The text that can be had again, because it was loaded, saved or put into a link. Other text is lost with the page. */
+let kept = { source: '', data: '' };
+/** The example shown, as {id, source, data}, or null. */
+let example = null;
+/** The name of files to save. */
+let title = 'program';
+/** Counts what is on its way into the editors: only the last one chosen arrives. */
+let arrival = 0;
 let running = false;
 /** Counts edits and runs: an answer to an older text is dropped. */
 let edition = 0;
@@ -69,6 +81,7 @@ const READY = ['Ready to run', 'Press Run, or Ctrl+Enter. The simulator works in
 function busy(on) {
   running = on;
   $('run').textContent = on ? 'Stop' : 'Run';
+  for (const b of document.querySelectorAll('[data-save]')) b.disabled = on;
 }
 
 // ---- tabs
@@ -217,11 +230,11 @@ function finished({ summary: s, tables }, ms) {
 }
 
 /** Call the simulator for the text as it is now. Returns null when an edit or a stop made the answer useless. */
-async function ask(op, progress) {
+async function ask(op, progress, more = {}) {
   sim.stop();
   const mine = ++edition;
   try {
-    const reply = await sim.call(op, request(), [], c => mine === edition && progress?.(c));
+    const reply = await sim.call(op, { ...request(), ...more }, [], c => mine === edition && progress?.(c));
     return mine === edition ? reply : null;
   } catch (e) {
     if (mine !== edition || e instanceof Stopped) return null;
@@ -235,11 +248,10 @@ async function ask(op, progress) {
 
 async function run() {
   if (!sim) return;
-  // an example chosen just before is the one meant, so wait until it is here
-  for (let last = null; last !== loading; ) {
-    last = loading;
+  // what was chosen just before is meant, so wait until it is here
+  while (loading) {
     try {
-      await last;
+      await loading;
     } catch {
       return; // the choice has reported it
     }
@@ -286,6 +298,7 @@ function changed() {
   }
   pause();
   outdated();
+  clearAddress();
   clearTimeout(typing);
   typing = setTimeout(() => sim && check(), 350);
 }
@@ -476,14 +489,32 @@ function tip(content, e) {
   t.style.top = `${e.clientY + 18 + t.offsetHeight > innerHeight ? e.clientY - t.offsetHeight - 10 : e.clientY + 18}px`;
 }
 
-// ---- examples
+// ---- what is in the editors
 
-function load(project) {
+const same = (a, b) => a !== null && a.source === b.source && a.data === b.data;
+
+function notify(...words) {
+  $('notice').hidden = false;
+  $('notice').replaceChildren(...words);
+  $('notice').scrollIntoView({ block: 'nearest' });
+}
+
+/** The address names a program only while the editors hold it. */
+function clearAddress() {
+  if (location.hash) history.replaceState(null, '', location.href.split('#')[0]);
+}
+
+/** Put a program and its data into the editors. Edits it replaces can be brought back. */
+function load(project, name) {
+  if (project.source.length + project.data.length > TEXT_LARGEST) throw new Error('This is too large for the editors.');
+  const before = { ...request(), example, title };
+  const lost = !same(kept, before);
   clearTimeout(typing);
   edition++;
   sim.stop();
   busy(false);
-  loaded = { source: project.source, data: project.data };
+  kept = { source: project.source, data: project.data };
+  title = name;
   editors.program.value = project.source;
   editors.data.value = project.data;
   select($('tab-ots'));
@@ -492,33 +523,141 @@ function load(project) {
   $('pane-results').replaceChildren(el('p', { class: 'quiet' }, 'Run the program to see its results.'));
   status(...READY);
   check();
+  $('notice').hidden = true;
+  if (!lost) return;
+  const back = () => {
+    clearAddress();
+    load(before, before.title);
+    ({ example } = before);
+    kept = { source: null, data: null };
+    $('example').value = '';
+    $('notice').hidden = true;
+  };
+  notify('Your edited program was replaced. ', el('button', { onclick: back }, 'Bring it back'));
 }
 
-/** Load an example. Edits it replaces can be brought back. */
+/** Remember that something is on its way until it is here or has failed. */
+function arrive(promise) {
+  loading = promise;
+  const done = () => loading === promise && (loading = null);
+  promise.then(done, done);
+  return promise;
+}
+
+async function open(kind, ...parts) {
+  sim.stop();
+  const { summary } = await sim.call('open', { kind }, parts);
+  if (!summary.ok) throw new Error(summary.error.message);
+  return summary;
+}
+
 async function loadExample(id) {
+  const mine = ++arrival;
   const x = catalogue.find(e => e.id === id);
-  const before = request();
-  const edited = before.source !== loaded.source || before.data !== loaded.data;
+  if (!x) throw new Error('There is no such example.');
   const [source, other] = await Promise.all([text(`examples/${x.source}`), files.bytes(`examples/${x.data ?? x.case}`)]);
-  let project = { source, data: x.data && new TextDecoder().decode(other) };
-  if (x.case) {
-    sim.stop();
-    const { summary } = await sim.call('open', { kind: 'case' }, [other, new TextEncoder().encode(source)]);
-    if (!summary.ok) throw new Error(summary.error.message);
-    project = summary;
+  const project = x.case ? await open('case', other, new TextEncoder().encode(source)) : { source, data: new TextDecoder().decode(other) };
+  if (mine !== arrival) return;
+  load(project, id);
+  example = { id, ...kept };
+  $('example').value = id;
+}
+
+/** Open files by the ends of their names: a program or an object, data sheets and weights. */
+async function openFiles(list) {
+  const mine = ++arrival;
+  const all = [...list];
+  if (all.reduce((sum, f) => sum + f.size, 0) > FILES_LARGEST) throw new Error('These files are too large for the page.');
+  const read = end => Promise.all(all.filter(f => f.name.toLowerCase().endsWith(end)).map(async f => new Uint8Array(await f.arrayBuffer())));
+  const [programs, objects, sheets, weights] = await Promise.all(['.ots', '.elf', '.txt', '.safetensors'].map(read));
+  if (programs.length + objects.length + sheets.length + weights.length < all.length) {
+    throw new Error('The page opens programs (.ots), data sheets (.txt), objects (.elf) and weights (.safetensors).');
   }
-  if ($('example').value !== id) return; // another one was chosen meanwhile
-  load(project);
-  $('notice').hidden = !edited;
-  if (edited) {
-    const back = () => {
-      load(before);
-      loaded = { source: null, data: null }; // it is not an example's text
-      $('example').value = '';
-      $('notice').hidden = true;
-    };
-    $('notice').replaceChildren('The example replaced your edited program. ', el('button', { onclick: back }, 'Bring it back'));
+  if (programs.length + objects.length > 1) throw new Error('Open one program or one object at a time.');
+  const decode = bytes => new TextDecoder().decode(bytes);
+  // a sheet or weights alone belong to the program that is here, a program alone starts with an empty sheet
+  let { source, data } = request();
+  if (programs.length) [source, data] = [decode(programs[0]), ''];
+  if (objects.length) ({ source, data } = await open('object', objects[0], ...weights));
+  if (sheets.length) data = sheets.map(decode).join('\n');
+  if (!objects.length) {
+    for (const w of weights) {
+      const { data: lines } = await open('weights', w);
+      const names = new Set(lines.split('\n').map(l => l.split(' ')[0]));
+      const others = data.split('\n').filter(l => !names.has(/^\s*([^\s=]+)\s*=/.exec(l)?.[1]));
+      data = lines + others.join('\n');
+    }
   }
+  if (mine !== arrival) return;
+  const main = all.find(f => /\.(ots|elf)$/i.test(f.name));
+  load({ source, data }, main ? main.name.replace(/\.\w+$/, '') : title);
+  example = null;
+  $('example').value = '';
+  clearAddress();
+}
+
+/** Save the text, the object, or the input or the output of the simulator. */
+async function save(kind) {
+  $('save').open = false;
+  const name = `${title}.${kind}`;
+  if (kind === 'ots' || kind === 'txt') {
+    const place = kind === 'ots' ? 'program' : 'data';
+    kept = { ...kept, [place === 'program' ? 'source' : 'data']: editors[place].value };
+    return download(name, editors[place].value, 'text/plain');
+  }
+  clearTimeout(typing);
+  const before = [$('status').className, ...$('status').childNodes];
+  busy(true);
+  status('Saving…');
+  const reply = await ask(kind === 'elf' ? 'object' : 'run', c => status('Saving…', `cycle ${n(c)}`), { trace: true });
+  if (!reply) return;
+  if (!reply.summary.ok) return refused(reply.summary);
+  download(name, kind === 'input.txt' ? reply.input : reply.output, kind === 'elf' ? undefined : 'text/plain');
+  if (!fresh) return check();
+  const [kindBefore, ...words] = before;
+  $('status').className = kindBefore;
+  $('status').replaceChildren(...words);
+}
+
+/** Put the program and its data into the address and copy it. */
+async function share() {
+  const now = request();
+  const plain = same(example, now);
+  const hash = plain ? `#example=${example.id}` : `#p=${await pack(now)}`;
+  const link = location.href.split('#')[0] + hash;
+  if (link.length > LINK_LONGEST) throw new Error('This program and its data are too long for a link. Save them as files instead.');
+  history.replaceState(null, '', hash);
+  kept = now;
+  const where = location.protocol === 'file:' ? 'This page is a file on your computer, so the link works only here. ' : '';
+  try {
+    await navigator.clipboard.writeText(link);
+    notify(`The link is copied. It holds ${plain ? 'the name of the example' : `the program and its data in ${n(link.length)} characters`}. ${where}`);
+  } catch {
+    const box = el('input', { value: link, readonly: true, 'aria-label': 'Link' });
+    notify(`${where}Copy this link:`, box);
+    box.select();
+  }
+}
+
+/** Load what the address names. */
+async function openAddress() {
+  const [, kind, value] = /^#(p|example)=(.+)$/.exec(location.hash) ?? [];
+  if (!kind) return false;
+  if (kind === 'example') await loadExample(value);
+  else {
+    const mine = ++arrival;
+    let project;
+    try {
+      project = await unpack(value);
+    } catch {
+      throw new Error('The link is damaged or was cut short.');
+    }
+    if (mine !== arrival) return true;
+    load(project, 'program');
+    example = null;
+    $('example').value = '';
+  }
+  return true;
 }
 
 // ---- wiring
@@ -607,7 +746,44 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 });
 
 $('run').onclick = () => (running ? stop() : run());
-$('example').onchange = act(e => (loading = loadExample(e.target.value)));
+$('example').onchange = act(e => {
+  clearAddress();
+  return arrive(loadExample(e.target.value));
+});
+$('open').onclick = () => $('files').click();
+$('files').onchange = act(e => {
+  const opened = arrive(openFiles(e.target.files));
+  e.target.value = ''; // the same file can be opened again
+  return opened;
+});
+for (const b of document.querySelectorAll('[data-save]')) b.onclick = act(() => save(b.dataset.save));
+$('share').onclick = act(share);
+addEventListener('hashchange', act(() => arrive(openAddress())));
+addEventListener('beforeunload', e => !same(kept, request()) && e.preventDefault());
+
+document.addEventListener('pointerdown', e => $('save').contains(e.target) || ($('save').open = false));
+$('save').addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  $('save').open = false;
+  $('save').querySelector('summary').focus();
+});
+
+const carriesFiles = e => sim && e.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover', e => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  $('drop').hidden = false;
+});
+document.addEventListener('dragleave', e => e.relatedTarget === null && ($('drop').hidden = true));
+document.addEventListener(
+  'drop',
+  act(e => {
+    $('drop').hidden = true;
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    return arrive(openFiles(e.dataTransfer.files));
+  }),
+);
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
@@ -626,10 +802,14 @@ try {
       el('optgroup', { label: name }, ...catalogue.filter(x => x.group === name).map(x => el('option', { value: x.id }, x.title))),
     ),
   );
-  $('example').value = catalogue[0].id;
   sim = ready;
-  await loadExample(catalogue[0].id);
-  $('example').disabled = $('run').disabled = false;
+  try {
+    if (!(await openAddress())) await loadExample(catalogue[0].id);
+  } catch (e) {
+    await loadExample(catalogue[0].id);
+    notify(`${e.message} The first example is shown instead.`);
+  }
+  for (const id of ['example', 'run', 'open', 'share']) $(id).disabled = false;
 } catch (e) {
   status('The simulator could not be loaded', e.message, 'bad');
 }

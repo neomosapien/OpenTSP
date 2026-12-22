@@ -76,6 +76,7 @@ Pass external `.safetensors` weight packages with `--weights`. The assembler exi
 
 - [Install and build](docs/installation.md) on macOS, Linux or in an Ubuntu container.
 - [Run the demos](docs/demos.md) for four-chip GPT-2 and single-chip TinyStories, including HTTP usage and the serving package layout.
+- [Try programs in a browser tab](opentsp-web/README.md) with the playground: edit, run, and watch each cycle on the chip.
 - [Write and inspect programs](opentsp-sw-toolchain/README.md) with the assembler, kernel cookbook and Schedule Explorer.
 - [Choose a test suite](docs/testing.md) by the behavior you need to check. The [assurance notes](docs/assurance.md) explain the coverage and its limits.
 
