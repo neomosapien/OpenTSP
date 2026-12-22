@@ -309,7 +309,7 @@ impl Observer for Tap<'_, '_> {
     fn horizon_event(&mut self, at: u64) {
         self.rec.last = Some(at);
         self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks % 4096 == 0 {
+        if self.ticks.is_multiple_of(4096) {
             (self.progress)(at);
         }
     }

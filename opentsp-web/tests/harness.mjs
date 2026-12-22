@@ -36,7 +36,7 @@ export class Module {
   }
 }
 
-/** The program cases of tests/programs, but those whose weights are in another file. */
+/** The program cases of tests/programs. */
 export function cases() {
   const base = join(root, 'tests/programs');
   return readdirSync(base, { withFileTypes: true })
@@ -45,7 +45,6 @@ export function cases() {
     .sort()
     .map(path => ({ path, bytes: readFileSync(path) }))
     .map(c => ({ ...c, json: JSON.parse(c.bytes) }))
-    .filter(c => !Object.values(c.json.weights ?? {}).some(w => w.data))
     .map(c => ({ ...c, source: readFileSync(join(dirname(c.path), c.json.program)) }));
 }
 

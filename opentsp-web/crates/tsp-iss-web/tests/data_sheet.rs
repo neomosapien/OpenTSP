@@ -60,7 +60,8 @@ fn random_values_repeat_with_their_seed() {
 fn what_is_shown_reads_back_as_written() {
     let r = Request::new(
         PROGRAM,
-        "wide = i32 -5 70000\nshow wide as i32\nexpect wide = i32 -5 70000\nx = f16 0.5\n".replace("x = f16", "8:0 8:1 = f16")
+        "wide = i32 -5 70000\nshow wide as i32\nexpect wide = i32 -5 70000\nx = f16 0.5\n"
+            .replace("x = f16", "8:0 8:1 = f16")
             + "show 8:0 8:1 as f16\nexpect 8:0 8:1 = f16 0.25",
     );
     let s = run(&r, &mut |_| {}).unwrap().summary;
@@ -97,7 +98,8 @@ fn a_bad_statement_is_refused_at_its_line() {
 
 #[test]
 fn problems_say_where_they_are() {
-    let error = |source: &str, data: &str, config: Option<&str>| -> Value { check(source, data, config)["error"].clone() };
+    let error =
+        |source: &str, data: &str, config: Option<&str>| -> Value { check(source, data, config)["error"].clone() };
     let e = error(PROGRAM, "x = i8 1\nH dma zz 1", None);
     assert_eq!((&e["place"], &e["line"]), (&json!("data"), &json!(2)));
     let e = error(&format!("{PROGRAM}bundle @cycle=0 {{\n  MEM[4]: reed x\n}}\n"), "", None);

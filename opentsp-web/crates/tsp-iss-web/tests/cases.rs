@@ -124,7 +124,8 @@ fn the_output_is_that_of_the_harness() {
     for_all(|c| {
         let Ok(done) = go(&c.request) else { return Ok(()) };
         let budget = c.request.max_cycles.to_string();
-        let args = [c.config.as_os_str(), "--trace".as_ref(), "--lint".as_ref(), "--max-cycles".as_ref(), budget.as_ref()];
+        let args =
+            [c.config.as_os_str(), "--trace".as_ref(), "--lint".as_ref(), "--max-cycles".as_ref(), budget.as_ref()];
         let args: Vec<OsString> = args.map(OsString::from).to_vec();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = tsp_iss::harness::main_with(&args, &mut done.input.as_bytes(), &mut out, &mut err);
@@ -134,7 +135,11 @@ fn the_output_is_that_of_the_harness() {
         if out != done.output {
             let (a, b) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&done.output));
             let diff = a.lines().zip(b.lines()).position(|(x, y)| x != y);
-            return Err(format!("differs from the harness at line {diff:?} ({} and {} bytes)", out.len(), done.output.len()));
+            return Err(format!(
+                "differs from the harness at line {diff:?} ({} and {} bytes)",
+                out.len(),
+                done.output.len()
+            ));
         }
         Ok(())
     });

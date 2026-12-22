@@ -52,8 +52,8 @@ just web-test
 just web-page-test
 ~~~
 
-`cargo test` runs the cases of `tests/programs` through the library and compares golden words, diagnostics and harness output. `just web-test` builds the site and compares the WebAssembly module with the native simulator byte for byte on every case that holds its own weights. `just web-page-test` drives the built page in Chromium and needs Node.js with Playwright. These tests show agreement with the native simulator on those programs. They add nothing to its [assurance](../docs/assurance.md).
+`cargo test` runs the cases of `tests/programs` through the library and compares golden words, diagnostics and harness output. `just web-test` builds the site and runs every case on the WebAssembly module and on the native assembler, weight packer and simulator, whose input does not come from the module. The harness input, the text of the object and the output must be equal, and the golden results must hold. It needs Node.js. `just web-page-test` drives the built page in Chromium and needs Node.js with Playwright. These tests show agreement with the native simulator on those programs. They add nothing to its [assurance](../docs/assurance.md).
 
 ## Implementation
 
-`crates/tsp-iss-web` is the simulator as one in-memory call with a C interface. `site` is the page, written as plain JavaScript modules. `examples` lists the programs of the example menu. `build.py` puts them together.
+`crates/tsp-iss-web` is the simulator as one in-memory call with a C interface. `site` is the page, written as plain JavaScript modules. `examples` lists the programs of the example menu. `build.py` puts them together. Objects are compressed by a Rust implementation of Zstandard, because WebAssembly has no libzstd to link: a saved object holds the same sections as one of `ots-asm`, in other bytes.

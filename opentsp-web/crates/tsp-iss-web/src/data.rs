@@ -267,7 +267,7 @@ fn tidy(s: &str) -> String {
 }
 
 fn whole(ty: Type, words: usize) -> Result<(), String> {
-    if words % ty.width() != 0 {
+    if !words.is_multiple_of(ty.width()) {
         return Err(format!("{words} words do not hold whole vectors of {} ({} words each)", ty.name(), ty.width()));
     }
     Ok(())

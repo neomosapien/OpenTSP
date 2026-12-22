@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod object;
 pub mod text;
 pub mod weights;
+mod zstd;
 
 pub use externs::{check_extern, is_ident, Extern};
 pub use manifest::{manifest_input, read_manifest, write_manifest, write_manifest_for, MAX_CHIPS, MAX_WIRED_CHIPS};
