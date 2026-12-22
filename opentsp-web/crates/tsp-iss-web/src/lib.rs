@@ -148,9 +148,7 @@ pub fn assemble(source: &str, config: Option<&str>) -> Result<Assembled, Problem
             if !matches!(name, "ref" | "mini") {
                 return Err(AsmError::new(
                     ots_isa::Code::Asm003,
-                    format!(
-                        "profile {name:?} is not built in (ref, mini): give its configuration in the profile editor"
-                    ),
+                    format!("profile {name:?} is not built in: use ref or mini, or give its configuration"),
                 ));
             }
             Ok(Isa::new(&ots_format::load_profile(name, None)?))

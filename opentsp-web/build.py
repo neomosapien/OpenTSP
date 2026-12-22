@@ -23,6 +23,8 @@ TARGET = "wasm32-unknown-unknown"
 MODULE = "tsp_iss_web.wasm"
 # The machine's registers are arrays of vectors that are built on the stack: the linker's default of 1 MiB is too small.
 FLAGS = "-C target-feature=+simd128 -C link-arg=-zstack-size=8388608"
+# Not used by the page yet and left out of the site: the chip view, the schedule and shared links.
+LATER = ["chip.js", "recording.js", "share.js", "timeline.js", "values.js"]
 LINTS = {
     "OTS-W-IQ-001": "the instruction queue ran dry: the parcel was not there in the cycle it would have dispatched in",
     "OTS-W-IQ-002": "a spare-bit report was evicted from the full RAS log",
@@ -80,7 +82,7 @@ def site(out):
     if out.exists() and any(out.iterdir()) and not (out / MODULE).exists():
         sys.exit(f"build.py: {out} is not empty and holds no earlier build")
     shutil.rmtree(out, ignore_errors=True)
-    shutil.copytree(HERE / "site", out)
+    shutil.copytree(HERE / "site", out, ignore=shutil.ignore_patterns(*LATER))
     (out / "examples").mkdir()
     shutil.copyfile(wasm, out / MODULE)
     (out / "reference.json").write_text(json.dumps(reference(), ensure_ascii=False))
@@ -89,7 +91,7 @@ def site(out):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "sim", "recording", "editor", "chip", "timeline", "app"]
+    order = ["util", "sim", "editor", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")

@@ -1,16 +1,33 @@
-// The built site in Chromium: it loads from a plain file server, runs programs, shows them and recovers from errors.
+// The built site in Chromium: it loads, runs programs, shows their results and says what is wrong and where.
 // Needs Playwright and its browser. OPENTSP_SHOTS=DIR also writes screenshots.
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import test, { after, before } from 'node:test';
-import { root, site } from './harness.mjs';
+import { pathToFileURL } from 'node:url';
+import { execute, root, site } from './harness.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const shots = process.env.OPENTSP_SHOTS;
+
+/** Nested loops of 65,535 reads: some seconds until the cycle budget ends them. */
+const LONG = `.arch opentsp-tsa
+.profile mini
+.section text
+bundle @cycle=0 {
+  MEM[4]: read 0x0, E:0, 0x0
+}
+bundle @cycle=1 {
+  MEM[4]: iterations 0xffff
+}
+bundle @cycle=2 {
+  MEM[4]: iterations 0xffff
+}
+`;
 
 let server;
 let browser;
@@ -33,154 +50,186 @@ after(async () => {
   server?.close();
 });
 
-/** A page of its own storage. Any script error or failed request fails the test that opened it. */
-async function open(t, options = {}, hash = '') {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', ...options });
+/** A fresh page, ready to run. Any script error or request to another place fails the test that opened it. */
+async function open(t, options = {}, url = base) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
   const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   page.on('request', r => {
-    if (!r.url().startsWith(base) && !/^(blob|data):/.test(r.url())) errors.push(`a request to ${r.url()}`);
+    if (!r.url().startsWith(url) && !/^(blob|data):/.test(r.url())) errors.push(`a request to ${r.url()}`);
   });
   t.after(async () => {
     await context.close();
     assert.deepEqual(errors, []);
   });
-  await page.goto(base + hash);
+  await page.goto(url);
+  await says(page, 'Ready to run');
   return page;
 }
 
-const says = (page, words) => page.waitForFunction(w => document.getElementById('status').textContent.includes(w), words, { timeout: 30_000 });
+const says = (page, words) => page.waitForFunction(w => document.getElementById('status').textContent.includes(w), words);
 const shot = async (page, name, options = {}) => shots && (await page.screenshot({ path: join(shots, `${name}.png`), ...options }));
+const edit = async (page, from, to) => {
+  const source = await page.inputValue('#source');
+  assert(source.includes(from), `the program has no ${from}`);
+  await page.fill('#source', source.replace(from, to));
+};
+/** The text of the line the caret of an editor is on. */
+const caretLine = (page, id) =>
+  page.$eval(id, a => {
+    const start = a.value.lastIndexOf('\n', a.selectionStart - 1) + 1;
+    return a.value.slice(start).split('\n')[0];
+  });
 
-test('the first example runs on load and every cycle of it can be shown', async t => {
+test('the first example runs and shows its result', async t => {
   const page = await open(t);
-  await says(page, 'every expected value is there');
-  assert.match(await page.textContent('#pane-results'), /44:0x9.*as expected/s);
-  await page.fill('#cycle', '9');
-  await page.press('#cycle', 'Enter');
-  assert.match(await page.textContent('#now'), /VXM\[0\]\s*add\.i8 E:8, E:0, E:4/);
-  await page.click('#next');
-  assert.equal(await page.inputValue('#scrub'), '12');
-  await page.click('#back');
-  assert.equal(await page.inputValue('#scrub'), '9');
-  await shot(page, 'add');
+  await shot(page, '1-ready');
+  assert.equal(await page.isVisible('#results'), false);
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles. Every result is as expected');
+  assert.match(await page.textContent('#results'), /44:0x9.*as expected.*100.*101.*115/s);
+  assert.equal(await page.isVisible('#problems'), false);
+  await shot(page, '2-add');
 });
 
-test('the late example names its line, and the repair makes it right', async t => {
+test('an edited program gives another result, and the keyboard runs it', async t => {
   const page = await open(t);
-  await says(page, 'every expected');
-  await page.selectOption('#example', 'late');
-  await says(page, 'diagnostic');
-  assert.match(await page.textContent('#pane-problems'), /OTS-E-TIM-001/);
-  await page.click('#tab-problems');
-  await shot(page, 'late');
-  await page.click('#pane-problems button:has-text("line")');
-  const line = await page.$eval('#source', a => a.value.slice(a.selectionStart).split('\n')[0]);
-  assert.match(line, /add\.i8/);
-  await page.fill('#source', (await page.inputValue('#source')).replace('@cycle=8 ', '@cycle=7 '));
-  await says(page, 'every expected value is there');
-});
-
-test('a mistake is marked where it is, and the page goes on', async t => {
-  const page = await open(t);
-  await says(page, 'every expected');
-  const good = await page.inputValue('#source');
-  await page.fill('#source', good.replace('add.i8', 'add.i9'));
-  await says(page, 'The program is not accepted');
-  assert.match(await page.getAttribute('.gutter .error', 'title'), /OTS-E-/);
-  await page.fill('#source', good);
-  await says(page, 'every expected');
+  await page.click('#run');
+  await says(page, 'as expected');
+  await edit(page, 'add.i8', 'sub.i8');
+  await says(page, 'Edited since the last run');
+  assert.match(await page.getAttribute('#results', 'class'), /stale/);
+  await page.press('#source', 'Control+Enter');
+  await says(page, 'A result is not the expected one');
+  assert.match(await page.textContent('#results'), /differs, first in lane 0.*got.*-100.*expected.*100/s);
+  assert.equal(await page.locator('#results .wrong').count(), 16);
+  await shot(page, '3-wrong');
   await page.click('#tab-data');
-  await page.fill('#sheet', 'x = i8 300');
-  await says(page, 'The data sheet is not accepted, line 1');
+  await page.fill('#sheet', 'x = i8 5\ny = i8 3\nshow 44:0x9 as i8\n');
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  assert.match(await page.textContent('#result-list'), /^44:0x9i8(2){16}$/);
 });
 
-test('an edited machine changes the run', async t => {
+test('a run-time problem is explained at its line, and the repair makes it right', async t => {
   const page = await open(t);
-  await says(page, 'every expected');
-  await page.click('#tab-config');
-  const profile = JSON.parse(await page.inputValue('#profile'));
-  profile.timing.vxm.d_func += 1;
-  await page.fill('#profile', JSON.stringify(profile, null, 2));
-  await says(page, 'diagnostic');
-  await page.fill('#profile', '{');
-  await says(page, 'The machine profile is not accepted');
-  await page.click('#config-note button');
-  await says(page, 'every expected');
+  await page.selectOption('#example', 'late');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
+  await page.click('#run');
+  await says(page, '2 problems; a result is not the expected one');
+  assert.match(await page.textContent('#problem-list li'), /line 21.*cycle 10, VXM\[0\].*OTS-E-TIM-001.*too early or too late/s);
+  await shot(page, '4-late');
+  await page.click('#problem-list .link');
+  assert.match(await caretLine(page, '#source'), /add\.i8/);
+  await edit(page, 'bundle @cycle=8', 'bundle @cycle=7');
+  await says(page, 'Edited since the last run');
+  assert.equal(await page.isVisible('#problems'), false);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
 });
 
-test('every example loads', async t => {
+test('a mistake is marked while typing, in the program and in the data', async t => {
   const page = await open(t);
-  await says(page, 'every expected');
+  await edit(page, 'add.i8', 'add.i9');
+  await says(page, 'The program has a mistake in line 20');
+  assert.match(await page.textContent('#problem-list'), /OTS-E-DEC-003.*add\.i9/s);
+  assert.equal(await page.locator('#pane-ots .gutter .error').textContent(), '20');
+  await shot(page, '5-mistake');
+  await page.click('#run');
+  await says(page, 'The program has a mistake in line 20');
+  await edit(page, 'add.i9', 'add.i8');
+  await says(page, 'Ready to run');
+  await page.click('#tab-data');
+  await page.fill('#sheet', 'x = i8 1\ny = i8 300\n');
+  await says(page, 'The data sheet has a mistake in line 2');
+  await page.click('#tab-ots');
+  await page.click('#problem-list .link');
+  assert.equal(await caretLine(page, '#sheet'), 'y = i8 300');
+  await shot(page, '6-data');
+  // text that looks like markup stays text
+  await page.fill('#sheet', '<img src=x onerror=alert(1)> = i8 1');
+  await says(page, 'The data sheet has a mistake in line 1');
+  assert.equal(await page.locator('img').count(), 0);
+});
+
+test('an example does not lose the edits it replaces', async t => {
+  const page = await open(t);
+  await edit(page, '; add:', '; mine:');
+  await page.selectOption('#example', 'chain');
+  await page.click('#notice button');
+  assert.match(await page.inputValue('#source'), /^; mine:/);
+  assert.equal(await page.inputValue('#example'), '');
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.selectOption('#example', 'chain');
+  await page.waitForSelector('#notice button');
+  await page.selectOption('#example', 'add');
+  await page.waitForSelector('#notice', { state: 'hidden' });
+});
+
+test('every example runs, and the simulator is not surprised by any', async t => {
+  const page = await open(t);
   const listed = JSON.parse(readFileSync(join(site, 'examples/index.json')));
+  assert(listed.length > 15);
+  // what the examples about mistakes show
+  const special = { late: /2 problems; a result is not/, timing: /4 problems/, banks: /2 problems/, rotate: /1 problem;/, host: /^Ran 312 cycles\w/, refused: /mistake in line 7/ };
   for (const { id } of listed) {
-    await page.evaluate(() => (document.getElementById('status').textContent = ''));
     await page.selectOption('#example', id);
-    await page.waitForFunction(() => /^(Ran|The program is not)/.test(document.getElementById('status').textContent), null, { timeout: 60_000 });
-    const status = await page.textContent('#status');
-    if (id === 'refused') assert.match(status, /OTS-E-MEM-001/);
-    else assert.doesNotMatch(status, id === 'late' ? /^$/ : /differs/, id);
-    if (['chain', 'softmax', 'block'].includes(id)) {
-      await page.$eval('#scrub', s => ((s.value = Math.round(s.max * 0.4)), s.dispatchEvent(new Event('input'))));
-      await shot(page, id);
-    }
+    // the page is ready again once the example is loaded; a big one is checked by the click below
+    await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Ready'));
+    await page.click('#run');
+    await page.waitForFunction(() => /^(Ran|The)/.test(document.getElementById('status').textContent));
+    assert.match(await page.textContent('#status'), special[id] ?? /^Ran [\d,]+ cycles\. Every result is as expected/, id);
   }
 });
 
-test('a link carries the project', async t => {
+test('Stop ends a long run, an edit does too, and the next run works', async t => {
   const page = await open(t);
-  await says(page, 'every expected');
-  await page.fill('#source', `; shared\n${await page.inputValue('#source')}`);
-  await says(page, 'every expected');
-  await page.click('#share');
-  await page.waitForFunction(() => location.hash.startsWith('#p='));
-  const other = await open(t, {}, new URL(page.url()).hash);
-  await says(other, 'every expected');
-  assert.match(await other.inputValue('#source'), /^; shared\n/);
-});
-
-test('files are opened and saved, and an object gives the same result', async t => {
-  const page = await open(t);
-  await says(page, 'every expected');
-  const [saved] = await Promise.all([page.waitForEvent('download'), page.click('#save summary').then(() => page.click('[data-save=elf]'))]);
-  const elf = readFileSync(await saved.path());
-  assert.equal(elf.subarray(1, 4).toString(), 'ELF');
-  await page.setInputFiles('#files', [
-    { name: 'a.elf', mimeType: '', buffer: elf },
-    { name: 'a.txt', mimeType: '', buffer: Buffer.from('x = i8 1\ny = i8 2\nexpect 44:9 = i8 3\n') },
-  ]);
-  await page.waitForFunction(() => document.getElementById('source').value.includes('MEM[44]'));
-  const dir = join(root, 'tests/programs/mem');
-  await page.setInputFiles('#files', [join(dir, 'agt_step.mini.case.json'), join(dir, 'agt_step.mini.ots')]);
-  await page.waitForFunction(() => document.getElementById('source').value.includes('agt_step'));
-  await says(page, 'every expected');
-});
-
-test('Stop ends a long run and the next one works', async t => {
-  const page = await open(t);
-  await says(page, 'every expected');
   const quick = await page.inputValue('#source');
-  // 65,536 reads, again and again through nested loops: long enough to press Stop
-  const loops = ['0xffff', '0xffff'].map((n, k) => `bundle @cycle=${1 + k} {\n  MEM[4]: iterations ${n}\n}`).join('\n');
-  await page.evaluate(() => (document.getElementById('live').checked = false));
-  await page.fill('#source', `.arch opentsp-tsa\n.profile mini\n.section text\nbundle @cycle=0 {\n  MEM[4]: read 0x0, E:0, 0x0\n}\n${loops}\n`);
+  await page.click('#tab-data');
+  await page.fill('#sheet', '');
+  await page.click('#tab-ots');
+  const running = () => page.waitForFunction(() => document.getElementById('status').textContent.includes('cycle '));
+  await page.fill('#source', LONG);
   await page.click('#run');
-  await page.waitForFunction(() => document.getElementById('run').textContent === 'Stop');
+  await running();
+  assert.equal(await page.textContent('#run'), 'Stop');
   await page.click('#run');
   await says(page, 'Stopped');
-  await page.fill('#source', quick);
+  assert.equal(await page.textContent('#run'), 'Run');
   await page.click('#run');
-  await says(page, 'every expected');
+  await running();
+  await page.fill('#source', quick);
+  await says(page, 'Ready to run');
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
 });
 
 test('it fits a phone, in the dark too', async t => {
   const page = await open(t, { viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
-  await says(page, 'every expected');
-  await page.fill('#cycle', '12');
-  await page.press('#cycle', 'Enter');
+  await page.selectOption('#example', 'late');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
+  await page.click('#run');
+  await says(page, '2 problems');
   const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert(content <= view, `${content} px wide in ${view}`);
-  await shot(page, 'phone', { fullPage: true });
+  await shot(page, '7-phone', { fullPage: true });
+});
+
+test('the one-file build runs from disk without a server', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'opentsp-page-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'playground.html');
+  const built = await execute(process.env.PYTHON ?? 'python3', [join(root, 'opentsp-web/build.py'), '--out', join(dir, 'site'), '--single', file], '');
+  assert.equal(built.code, 0, built.err);
+  const page = await open(t, {}, pathToFileURL(file).href);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.selectOption('#example', 'block');
+  await says(page, 'Ready');
+  await page.click('#run');
+  await says(page, 'Ran 10,558 cycles. Every result is as expected');
 });
