@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Build the browser playground: a directory of static files that any web server can offer.
+
+  python3 opentsp-web/build.py [--out DIR] [--single FILE]
+
+compiles the simulator to WebAssembly (cargo, target wasm32-unknown-unknown) and puts it into DIR (default target/web) with the page,
+the examples and the reference texts. `--single FILE` also writes everything into one HTML file.
+
+The page has no other build step: no package manager, bundler or generated bindings."""
+import argparse
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+TARGET = "wasm32-unknown-unknown"
+MODULE = "tsp_iss_web.wasm"
+# The machine's registers are arrays of vectors that are built on the stack: the linker's default of 1 MiB is too small.
+FLAGS = "-C target-feature=+simd128 -C link-arg=-zstack-size=8388608"
+LINTS = {
+    "OTS-W-IQ-001": "the instruction queue ran dry: the parcel was not there in the cycle it would have dispatched in",
+    "OTS-W-IQ-002": "a spare-bit report was evicted from the full RAS log",
+}
+
+
+def module():
+    """Compile the simulator; the path of the module."""
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    env = {**os.environ, "RUSTFLAGS": FLAGS}
+    command = ["cargo", "build", "--release", "--target", TARGET, "-p", "tsp-iss-web", "--lib"]
+    if subprocess.run(command, cwd=ROOT, env=env).returncode:
+        sys.exit(f"build.py: the simulator did not compile. When the target is missing: rustup target add {TARGET}")
+    return target / TARGET / "release" / MODULE
+
+
+def reference():
+    """The texts of the diagnostics and the instructions, from the generated tables of the specification."""
+    spec = ROOT / "opentsp-arch-spec"
+    encoding = json.loads((spec / "isa-db/generated/encoding.json").read_text())
+    # isa.md: | long name (`Name`) | `template` | queues | unit | operation |
+    rows = {}
+    for line in (spec / "docs/isa.md").read_text().splitlines():
+        m = re.match(r"\| (.+?) \(`(\w+)`\) \| `(.+?)` \| .+? \| .+? \| (.+) \|$", line)
+        if m:
+            rows[m[2]] = (m[1], m[4])
+    missing = [i["name"] for i in encoding["instructions"] if i["name"] not in rows]
+    if missing:
+        sys.exit(f"build.py: isa.md has no row for {', '.join(missing)}")
+    instructions = [
+        {"name": rows[i["name"]][0], "assembly": i["assembly"], "about": rows[i["name"]][1].replace("`", "")} for i in encoding["instructions"]
+    ]
+    return {"diagnostics": encoding["diagnostics"], "lints": LINTS, "instructions": instructions}
+
+
+def examples(out):
+    """Copy the examples; a program case of tests/programs is copied as it is, and the page converts it."""
+    listed = json.loads((HERE / "examples/index.json").read_text())
+    for x in listed:
+        if "case" in x:
+            name = x["case"]
+            flat = name.replace("/", ".")
+            for end in (".ots", ".case.json"):
+                shutil.copyfile(ROOT / "tests/programs" / (name + end), out / (flat + end))
+            x["source"], x["case"] = flat + ".ots", flat + ".case.json"
+        else:
+            for key in ("source", "data"):
+                shutil.copyfile(HERE / "examples" / x[key], out / x[key])
+    (out / "index.json").write_text(json.dumps(listed, ensure_ascii=False))
+
+
+def site(out):
+    """Fill `out` with the site."""
+    wasm = module()
+    if out.exists() and any(out.iterdir()) and not (out / MODULE).exists():
+        sys.exit(f"build.py: {out} is not empty and holds no earlier build")
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(HERE / "site", out)
+    (out / "examples").mkdir()
+    shutil.copyfile(wasm, out / MODULE)
+    (out / "reference.json").write_text(json.dumps(reference(), ensure_ascii=False))
+    examples(out / "examples")
+
+
+def single(out, page):
+    """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
+    order = ["util", "values", "share", "sim", "recording", "editor", "chip", "timeline", "app"]
+    names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
+    if names != set(order):
+        sys.exit(f"build.py: the module order does not list {names ^ set(order)}")
+    scripts = []
+    for name in order:
+        text = (out / "js" / f"{name}.js").read_text()
+        text = re.sub(r"^import .*?;\n", "", text, flags=re.M)
+        scripts.append(re.sub(r"^export ", "", text, flags=re.M))
+    files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] != "js"}
+    data = {n: base64.b64encode(p.read_bytes()).decode() for n, p in files.items() if n not in ("index.html", "style.css")}
+    worker = json.dumps((out / "js/worker.js").read_text())
+    loader = f"""globalThis.OPENTSP_FILES = (() => {{
+  const data = {json.dumps(data)};
+  const worker = {worker};
+  return {{
+    bytes: async path => Uint8Array.from(atob(data[path]), c => c.charCodeAt(0)),
+    worker: () => URL.createObjectURL(new Blob([worker], {{ type: 'text/javascript' }})),
+  }};
+}})();
+"""
+    script = (loader + "\n".join(scripts)).replace("</script", "<\\/script").replace("import.meta.url", "location.href")
+    html = (out / "index.html").read_text()
+    html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{(out / 'style.css').read_text()}</style>")
+    html = html.replace('<script type="module" src="js/app.js"></script>', "<script type=\"module\">\n" + script + "</script>")
+    page.write_text(html)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, default=ROOT / "target/web", help="the directory of the site (default target/web)")
+    parser.add_argument("--single", type=Path, metavar="FILE", help="also write the site as one HTML file")
+    args = parser.parse_args()
+    site(args.out)
+    if args.single:
+        single(args.out, args.single)
+    size = sum(p.stat().st_size for p in args.out.rglob("*") if p.is_file())
+    print(f"{args.out}: {size / 1e6:.1f} MB, of which {(args.out / MODULE).stat().st_size / 1e6:.1f} MB simulator")
+
+
+if __name__ == "__main__":
+    main()

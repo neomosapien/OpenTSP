@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OpenTSP playground</title>
+<meta name="description" content="Write a scheduled program for the OpenTSP tensor streaming processor, run it on the instruction-set simulator in this tab, and watch every value travel across the chip.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23e4002b' d='M0 0h32v32H0z'/%3E%3Cpath fill='%23fff' d='M4 7h14v4H4zm10 7h14v4H14zM7 21h12v4H7z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>OpenTSP playground</h1>
+  <label class="pick"><span class="hidden">Example</span><select id="example"></select></label>
+  <button id="run" class="primary" title="Ctrl+Enter or ⌘+Enter">Run</button>
+  <div class="actions">
+    <label class="check"><input type="checkbox" id="live" checked> Run on edit</label>
+    <button id="open">Open</button>
+    <button id="share">Share</button>
+    <details id="save">
+      <summary>Save</summary>
+      <div class="menu">
+        <button data-save="ots">Program <small>.ots</small></button>
+        <button data-save="data">Data sheet <small>.txt</small></button>
+        <button data-save="elf">Object <small>.elf</small></button>
+        <button data-save="input">Harness input <small>.txt</small></button>
+        <button data-save="trace">Harness output with trace <small>.txt</small></button>
+      </div>
+    </details>
+    <input type="file" id="files" multiple hidden aria-label="Open files">
+  </div>
+</header>
+<main>
+  <section class="left" aria-label="Program">
+    <div class="tabs" role="tablist" aria-label="Sources">
+      <button role="tab" id="tab-ots" aria-controls="pane-ots" aria-selected="true">Program</button>
+      <button role="tab" id="tab-data" aria-controls="pane-data" aria-selected="false" tabindex="-1">Data</button>
+      <button role="tab" id="tab-config" aria-controls="pane-config" aria-selected="false" tabindex="-1">Machine</button>
+    </div>
+    <div class="pane" role="tabpanel" id="pane-ots" aria-labelledby="tab-ots"></div>
+    <div class="pane" role="tabpanel" id="pane-data" aria-labelledby="tab-data" hidden></div>
+    <div class="pane" role="tabpanel" id="pane-config" aria-labelledby="tab-config" hidden>
+      <p class="note" id="config-note"></p>
+    </div>
+    <p class="hint" id="hint"></p>
+  </section>
+  <section class="right" aria-label="Machine">
+    <p id="status" role="status">Loading the simulator…</p>
+    <div class="transport">
+      <button id="first" aria-label="To cycle 0">⏮</button>
+      <button id="back" aria-label="Previous event" title="Previous event">◀</button>
+      <button id="play" aria-label="Play">Play</button>
+      <button id="next" aria-label="Next event" title="Next event">▶</button>
+      <button id="end" aria-label="To the last cycle">⏭</button>
+      <label class="cycle">Cycle <input id="cycle" type="number" min="0" value="0" inputmode="numeric"></label>
+      <span id="of"></span>
+      <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Cycle">
+      <label class="speed"><span class="hidden">Speed</span><select id="speed">
+        <option value="0">Whole run in 8 s</option>
+        <option value="2">2 cycles/s</option>
+        <option value="8">8 cycles/s</option>
+        <option value="30">30 cycles/s</option>
+        <option value="120">120 cycles/s</option>
+        <option value="1000">1,000 cycles/s</option>
+      </select></label>
+    </div>
+    <div class="stage"><canvas id="chip" role="img" aria-label="Floorplan of the chip with the values on its streams. The instructions of the cycle are listed below it."></canvas></div>
+    <div class="now">
+      <div><h2>In this cycle</h2><ul id="now"></ul></div>
+      <div><h2>Vector</h2><div id="vector"></div></div>
+    </div>
+    <div class="bar"><h2>Schedule</h2>
+      <button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-fit">Fit</button>
+    </div>
+    <div class="timeline" id="timeline" tabindex="0" role="group" aria-label="Schedule: queues by cycle"><canvas id="schedule"></canvas><div id="spacer"></div></div>
+    <div class="tabs" role="tablist" aria-label="Run">
+      <button role="tab" id="tab-results" aria-controls="pane-results" aria-selected="true">Results</button>
+      <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="false" tabindex="-1">Diagnostics</button>
+      <button role="tab" id="tab-memory" aria-controls="pane-memory" aria-selected="false" tabindex="-1">SRAM</button>
+      <button role="tab" id="tab-isa" aria-controls="pane-isa" aria-selected="false" tabindex="-1">Instructions</button>
+      <button role="tab" id="tab-about" aria-controls="pane-about" aria-selected="false" tabindex="-1">Help</button>
+    </div>
+    <div class="panel" role="tabpanel" id="pane-results" aria-labelledby="tab-results"></div>
+    <div class="panel" role="tabpanel" id="pane-problems" aria-labelledby="tab-problems" hidden></div>
+    <div class="panel" role="tabpanel" id="pane-memory" aria-labelledby="tab-memory" hidden></div>
+    <div class="panel" role="tabpanel" id="pane-isa" aria-labelledby="tab-isa" hidden></div>
+    <div class="panel prose" role="tabpanel" id="pane-about" aria-labelledby="tab-about" hidden>
+      <p>This page runs the OpenTSP instruction-set simulator, compiled to WebAssembly, in your browser. There is no server behind it: programs and data stay on this device.</p>
+      <h3>Reading the chip</h3>
+      <p>Each cell at the top is one instruction queue; it is black in a cycle in which it executes an instruction and carries a bar while it waits. Below, every stripe is one of the 64 streams. A value moves one register per cycle, <b class="east">E</b> to the right and <b class="west">W</b> to the left, and an instruction reads it only in the cycle in which it passes the unit's station. An outlined value is being written in this cycle. Select a value or a queue to look inside.</p>
+      <h3>The data sheet</h3>
+      <p>The Data tab fills SRAM before cycle 0 and says what to show and to check after the run. <code>;</code> starts a comment.</p>
+      <pre><code>x = i8 3                          ; every lane of the extern x
+4:0x10 = i8 ramp 0 1              ; slice 4, address 0x10: 0, 1, 2, ...
+y = hex 00 01 02                  ; bytes; the lanes not given are zero
+0:8 1:8 2:8 3:8 = f32 random 7    ; four words: the byte planes of one vector
+H dma 0 1 2 3                     ; a host line of the reference harness
+show 44:0x9 as i8                 ; list a word after the run
+expect 44:0x9 = i8 7              ; list it and compare</code></pre>
+      <h3>Files</h3>
+      <p>Open or drop <code>.ots</code> programs, <code>.elf</code> objects with their <code>.safetensors</code> weights, a program case (<code>.case.json</code>) with its <code>.ots</code>, or a machine profile (<code>.json</code>).</p>
+      <h3>Keys</h3>
+      <p><kbd>Ctrl</kbd> or <kbd>⌘</kbd> + <kbd>Enter</kbd> runs the program. With the cycle slider focused, the arrow keys move one cycle. In the schedule, <kbd>Ctrl</kbd> or <kbd>⌘</kbd> + wheel zooms and <kbd>Shift</kbd> + wheel moves.</p>
+      <h3>The same run on the command line</h3>
+      <p>Save the harness input and give it to the native simulator with the profile of the run. Its output is the file “Harness output with trace”, byte for byte.</p>
+      <pre><code>tsp-iss opentsp-arch-spec/config/mini.json --trace --lint &lt; input.txt</code></pre>
+    </div>
+  </section>
+</main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="toast" class="toast" role="alert" hidden></div>
+<div id="drop" class="drop" hidden>Drop to open</div>
+<script type="module" src="js/app.js"></script>
+<noscript>This page runs a simulator in the browser and needs JavaScript and WebAssembly.</noscript>
+</body>
+</html>

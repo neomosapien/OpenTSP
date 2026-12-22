@@ -1,0 +1,207 @@
+// Queue by cycle: when each queue executes an instruction, and when and why it waits.
+import { lowerBound } from './recording.js';
+import { palette, surface } from './util.js';
+
+const ROW = 18;
+const HEAD = 24;
+const LABEL = 92;
+
+/** A round tick distance of at least `min` cycles. */
+export function tick(min) {
+  const p = 10 ** Math.floor(Math.log10(Math.max(1, min)));
+  return [1, 2, 5, 10].map(k => k * p).find(t => t >= min) ?? 10 * p;
+}
+
+export class Timeline {
+  #from = 0;
+  #scale = 1; // pixels per cycle
+  #fitted = true;
+
+  constructor(box, canvas, spacer) {
+    this.box = box;
+    this.canvas = canvas;
+    this.spacer = spacer;
+    this.recording = null;
+    this.cycle = 0;
+    this.oncycle = () => {};
+    this.onhover = () => {};
+    this.resized = new ResizeObserver(() => {
+      if (this.#fitted) this.fit();
+      this.draw();
+    });
+    this.resized.observe(box);
+    box.addEventListener('scroll', () => this.draw());
+    canvas.addEventListener(
+      'wheel',
+      e => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          this.zoom(Math.exp(-e.deltaY / 200), this.#at(e));
+        } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+          e.preventDefault();
+          this.#move(this.#from + (e.deltaX || e.deltaY) / this.#scale);
+        }
+      },
+      { passive: false },
+    );
+    let drag = false;
+    const set = e => this.oncycle(Math.round(Math.max(0, Math.min(this.recording?.last ?? 0, this.#at(e) - 0.5))));
+    canvas.addEventListener('pointerdown', e => {
+      if (!this.recording || e.button) return;
+      drag = true;
+      canvas.setPointerCapture(e.pointerId);
+      set(e);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (drag) set(e);
+      this.onhover(this.#hit(e), e);
+    });
+    canvas.addEventListener('pointerleave', e => this.onhover(null, e));
+    for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, () => (drag = false));
+  }
+
+  #at(e) {
+    return this.#from + (e.clientX - this.canvas.getBoundingClientRect().left - LABEL) / this.#scale;
+  }
+
+  #hit(e) {
+    const rec = this.recording;
+    if (!rec) return null;
+    const y = e.clientY - this.canvas.getBoundingClientRect().top - HEAD + this.box.scrollTop;
+    const queue = rec.queues[Math.floor(y / ROW)];
+    if (queue === undefined || y < 0) return null;
+    const t = this.#at(e);
+    const slack = 3 / this.#scale;
+    const list = rec.queueExec.get(queue) ?? [];
+    const k = list[lowerBound(list, Math.floor(t - slack), i => rec.exec.cycle[i])];
+    if (k !== undefined && rec.exec.cycle[k] <= t + slack) return { kind: 'exec', index: k };
+    const waits = rec.queueWaits.get(queue) ?? [];
+    const w = waits[lowerBound(waits, Math.floor(t) + 1, i => rec.waits.from[i]) - 1];
+    if (w !== undefined && rec.waits.to[w] >= Math.floor(t)) return { kind: 'wait', index: w };
+    return null;
+  }
+
+  get #room() {
+    return Math.max(40, this.canvas.clientWidth - LABEL - 8);
+  }
+
+  #move(from) {
+    const cycles = (this.recording?.last ?? 0) + 1;
+    this.#from = Math.max(0, Math.min(from, cycles - this.#room / this.#scale));
+    this.draw();
+  }
+
+  /** The whole run in view. */
+  fit() {
+    this.#scale = Math.min(24, this.#room / ((this.recording?.last ?? 0) + 1));
+    this.#from = 0;
+    this.#fitted = true;
+    this.draw();
+  }
+
+  zoom(factor, about = this.cycle) {
+    const whole = this.#room / ((this.recording?.last ?? 0) + 1);
+    const scale = Math.max(Math.min(whole, 24), Math.min(40, this.#scale * factor));
+    const from = about - (about - this.#from) * (this.#scale / scale);
+    this.#scale = scale;
+    this.#fitted = scale <= whole;
+    this.#move(from);
+  }
+
+  show(recording) {
+    this.recording = recording;
+    this.spacer.style.height = `${HEAD + (recording?.queues.length ?? 0) * ROW + 4}px`;
+    this.box.scrollTop = 0;
+    this.fit();
+  }
+
+  /** Show cycle `t`, moving the view when it is outside. */
+  goto(t) {
+    this.cycle = t;
+    const span = this.#room / this.#scale;
+    if (t < this.#from || t + 1 > this.#from + span) this.#move(t - span / 3);
+    else this.draw();
+  }
+
+  draw() {
+    const { g, w, h } = surface(this.canvas);
+    const rec = this.recording;
+    if (!rec || !w) return;
+    const c = palette(this.box);
+    const font = getComputedStyle(this.canvas).fontFamily;
+    const x = t => LABEL + (t - this.#from) * this.#scale;
+    const end = this.#from + (w - LABEL) / this.#scale;
+    const first = Math.floor(this.box.scrollTop / ROW);
+    const bar = Math.max(1, this.#scale - (this.#scale > 6 ? 1.5 : 0));
+    const wrong = new Map();
+    for (const d of rec.summary.recording.diagnostics) {
+      (wrong.get(d.queue) ?? wrong.set(d.queue, []).get(d.queue)).push(d.cycle);
+    }
+
+    g.save();
+    g.beginPath();
+    g.rect(LABEL, 0, w - LABEL, h);
+    g.clip();
+    const every = tick(64 / this.#scale);
+    g.font = `11px ${font}`;
+    g.textAlign = 'left';
+    for (let t = Math.ceil(this.#from / every) * every; t <= end; t += every) {
+      g.fillStyle = c.line;
+      g.fillRect(Math.round(x(t)), HEAD - 5, 1, h);
+      g.fillStyle = c.soft;
+      g.fillText(t.toLocaleString('en'), x(t) + 3, 13);
+    }
+    g.restore();
+
+    for (let k = first; k < rec.queues.length; k++) {
+      const y = HEAD + k * ROW - this.box.scrollTop;
+      if (y > h) break;
+      if (y < HEAD - ROW + 1) continue;
+      const q = rec.queues[k];
+      g.fillStyle = c.line;
+      g.fillRect(0, y + ROW - 1, w, 1);
+      g.save();
+      g.beginPath();
+      g.rect(LABEL, HEAD, w - LABEL, h);
+      g.clip();
+      g.fillStyle = c.wait;
+      const waits = rec.queueWaits.get(q) ?? [];
+      for (let i = Math.max(0, lowerBound(waits, this.#from, j => rec.waits.from[j]) - 1); i < waits.length; i++) {
+        const j = waits[i];
+        if (rec.waits.from[j] > end) break;
+        const from = x(rec.waits.from[j]);
+        g.fillRect(from, y + ROW - 6, Math.max(1, x(rec.waits.to[j] + 1) - from), 3);
+      }
+      const list = rec.queueExec.get(q) ?? [];
+      let drawn = -1;
+      for (let i = lowerBound(list, this.#from - 1, j => rec.exec.cycle[j]); i < list.length; i++) {
+        const j = list[i];
+        const t = rec.exec.cycle[j];
+        if (t > end) break;
+        const at = x(t);
+        if (at - drawn < 1) continue; // several cycles in one pixel
+        drawn = at;
+        // from its dispatch to its operands
+        if (rec.exec.issue[j] < t && this.#scale > 3) {
+          g.fillStyle = c.faint;
+          g.fillRect(x(rec.exec.issue[j]), y + 7, at - x(rec.exec.issue[j]), 3);
+        }
+        g.fillStyle = c.ink;
+        g.fillRect(at, y + 3, bar, ROW - 7);
+      }
+      g.fillStyle = c.signal;
+      for (const t of wrong.get(q) ?? []) if (t >= this.#from - 1 && t <= end) g.fillRect(x(t), y + 3, Math.max(3, bar), ROW - 7);
+      g.restore();
+      g.fillStyle = c.ink;
+      g.font = `12px ${font}`;
+      g.textAlign = 'left';
+      g.fillText(rec.queueName.get(q) ?? String(q), 6, y + 13, LABEL - 10);
+    }
+
+    const at = x(this.cycle);
+    if (at >= LABEL - 1 && at <= w) {
+      g.fillStyle = c.signal;
+      g.fillRect(at + Math.min(this.#scale, bar) / 2 - 0.75, HEAD - 8, 1.5, h);
+    }
+  }
+}

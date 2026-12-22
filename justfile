@@ -8,6 +8,7 @@ import 'tools/just/replay.just'
 import 'tools/just/serving-generic.just'
 import 'tools/just/formal-proofs.just'
 import 'tools/just/chips-links.just'
+import 'tools/just/web.just'
 
 # Install this checkout's Python reference and toolchain packages in the active toolchain environment.
 python-setup:
