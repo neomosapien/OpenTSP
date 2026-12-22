@@ -377,9 +377,11 @@ const jump = t => {
 };
 
 function pause() {
+  const was = playing;
   cancelAnimationFrame(playing);
   playing = 0;
   $('play').textContent = 'Play';
+  if (was) showValues();
   if (chip.part) {
     chip.part = 0;
     chip.draw();
@@ -434,7 +436,8 @@ const nameOf = v => `${'EW'[v.row]}:${v.stream}`;
 function showValues() {
   const here = [...recording.flowing(cycle), ...recording.written(cycle)];
   // while the run plays the list would change under the pointer, and nobody can read it
-  if (!playing) {
+  if (playing) $('values').replaceChildren(el('option', { value: '' }, 'pause to choose'));
+  else {
     here.sort((a, b) => a.row - b.row || a.stream - b.stream || b.gap - a.gap);
     $('values').replaceChildren(
       el('option', { value: '' }, here.length ? `choose one of ${n(here.length)}` : 'none in this cycle'),

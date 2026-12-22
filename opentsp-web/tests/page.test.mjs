@@ -278,8 +278,10 @@ test('a run plays by itself, and an edit stops and dims it', async t => {
   await page.click('#run');
   await page.waitForFunction(() => Number(document.getElementById('scrub').value) > 1);
   assert.equal(await page.textContent('#play'), 'Pause');
+  assert.equal(await page.textContent('#values'), 'pause to choose');
   await edit(page, 'add.i8', 'sub.i8');
   assert.equal(await page.textContent('#play'), 'Play');
+  assert.notEqual(await page.textContent('#values'), 'pause to choose');
   assert.match(await page.getAttribute('#view', 'class'), /stale/);
   assert.equal(await page.locator('#pane-ots .line.now').count(), 0);
   await page.selectOption('#example', 'chain');
