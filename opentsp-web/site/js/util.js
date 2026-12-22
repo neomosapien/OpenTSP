@@ -57,6 +57,12 @@ export function cross(g, x, y, r, colour) {
   g.stroke();
 }
 
+/** The bytes of a gzip file. A server may have unpacked it already. */
+export async function gunzip(bytes) {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 
 /** Offer bytes or text as a file. */

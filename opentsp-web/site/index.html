@@ -20,6 +20,7 @@
       <div class="menu">
         <button data-save="ots">Program <small>.ots</small></button>
         <button data-save="txt">Data sheet <small>.txt</small></button>
+        <button data-save="safetensors" hidden>Weights <small>.safetensors</small></button>
         <button data-save="elf">Object <small>.elf</small></button>
         <button data-save="input.txt">Simulator input <small>.txt</small></button>
         <button data-save="trace.txt">Simulator output with trace <small>.txt</small></button>
@@ -37,6 +38,7 @@
     </div>
     <div class="pane" role="tabpanel" id="pane-ots" aria-labelledby="tab-ots"></div>
     <div class="pane" role="tabpanel" id="pane-data" aria-labelledby="tab-data" hidden>
+      <p class="note" id="attached" hidden></p>
       <div class="note">
         <p>These lines fill the memory before the run, and say what to show and to check after it.</p>
         <table>
@@ -51,6 +53,17 @@
   <section class="right" aria-label="Run">
     <p id="status" role="status">Loading the simulator…</p>
     <p id="notice" class="note" hidden></p>
+    <section id="story" aria-label="Story" hidden>
+      <p id="tale"></p>
+      <div class="telling">
+        <ol id="choices" aria-label="The likeliest next tokens"></ol>
+        <div>
+          <button id="word">Next word</button> <button id="tell">Write on</button>
+          <p id="host" class="quiet"></p>
+          <p id="credit" class="quiet"></p>
+        </div>
+      </div>
+    </section>
     <div id="view" hidden>
       <div class="transport">
         <button id="back" aria-label="One cycle back" title="One cycle back">◀</button>
@@ -67,6 +80,7 @@
           <option value="100">100 cycles/s</option>
         </select></label>
       </div>
+      <details id="profile" class="profile"><summary></summary><table></table></details>
       <canvas id="chip" role="img" aria-label="Floorplan of the chip with the values on its streams. The lists below it say the same in words."></canvas>
       <p class="legend">Each cell is an instruction queue: <i class="k-exec"></i> executes, <i class="k-wait"></i> waits, <i class="k-wrong">×</i> reports a problem. Each line below is a stream, and a value on it moves one register per cycle; a grey band marks where a unit at work meets the streams. Select a cell or a value.</p>
       <div class="moment">

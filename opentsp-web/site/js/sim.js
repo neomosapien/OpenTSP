@@ -27,7 +27,7 @@ export class Simulator {
       const c = this.#calls.get(data.id);
       if (!c) return;
       if (data.cycle !== undefined) {
-        c.progress?.(data.cycle);
+        c.progress?.(data.cycle, data.ms);
         return;
       }
       this.#calls.delete(data.id);

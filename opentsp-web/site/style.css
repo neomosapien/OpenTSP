@@ -122,6 +122,22 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340p
 #of { color: var(--soft); font-variant-numeric: tabular-nums; }
 #scrub { flex: 1 1 140px; min-height: 34px; accent-color: var(--ink); }
 #chip { display: block; width: 100%; height: clamp(310px, 40vh, 420px); border-block: 1px solid var(--ink); touch-action: pan-y; }
+.profile { border-top: 1px solid var(--ink); font-size: 13px; }
+.profile summary { padding: 7px 0; cursor: pointer; }
+.profile summary span + span::before { content: " · "; color: var(--soft); }
+.profile td { padding: 2px 20px 2px 0; vertical-align: baseline; }
+.profile td:first-child { color: var(--soft); white-space: nowrap; }
+.profile table { margin: 0 0 8px; }
+#story { padding: 12px 0 14px; border-top: 1px solid var(--ink); }
+#tale { margin: 0 0 12px; max-width: 62ch; font-size: 22px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+#tale b { background: var(--now); box-shadow: 0 0 0 2px var(--now); }
+.telling { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px 20px; }
+#choices { list-style: none; margin: 0; padding: 0; min-height: 110px; font: 13px/22px var(--mono); }
+#choices li { display: grid; grid-template-columns: 12ch 1fr 5ch; gap: 8px; white-space: pre; }
+#choices li > :first-child { overflow: hidden; text-overflow: ellipsis; }
+#choices li > :last-child { text-align: end; font-variant-numeric: tabular-nums; }
+#choices i { align-self: center; height: 10px; background: var(--ink); border-radius: 0 4px 4px 0; }
+#host, #credit { margin: 8px 0 0; font-size: 13px; }
 .legend { margin: 6px 0; font-size: 13px; color: var(--soft); }
 .legend i { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; font-style: normal; }
 .k-exec { background: var(--ink); }

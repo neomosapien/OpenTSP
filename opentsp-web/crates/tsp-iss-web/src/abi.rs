@@ -6,8 +6,8 @@
 //!
 //! | Operation | Arguments | Results |
 //! |---|---|---|
-//! | [`CHECK`] | request JSON | summary |
-//! | [`RUN`] | request JSON | summary, output, input, tables |
+//! | [`CHECK`] | request JSON, weight packages | summary |
+//! | [`RUN`] | request JSON, weight packages | summary, output, input, tables |
 //! | [`OPEN`] | `{"kind": "object" \| "weights" \| "case"}`, then the files | summary with `source` and `data` |
 //! | [`OBJECT`] | request JSON | summary, output (the `.elf`) |
 //!
@@ -106,12 +106,9 @@ fn call(op: u32, args: Vec<Vec<u8>>, s: &mut State) -> Result<Value, Problem> {
     let head: Value =
         serde_json::from_slice(&head).map_err(|e| Problem::new(PROGRAM, None, format!("request: {e}")))?;
     match op {
-        CHECK => {
-            let r = request(&head);
-            Ok(check(&r.source, &r.data, r.config.as_deref()))
-        }
+        CHECK => Ok(check(&Request { weights: args.collect(), ..request(&head) })),
         RUN => {
-            let done = run(&request(&head), &mut progress)?;
+            let done = run(&Request { weights: args.collect(), ..request(&head) }, &mut progress)?;
             s.output = done.output;
             s.input = done.input.into_bytes();
             s.recording = Some(done.recording);

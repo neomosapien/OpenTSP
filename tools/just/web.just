@@ -16,3 +16,16 @@ web-test: web-build
 # The built page in Chromium (Playwright).
 web-page-test: web-build
     node --test opentsp-web/tests/page.test.mjs
+
+# Leaves the site with the example in target/web. OPENTSP_TINYSTORIES is the directory of the checkpoint (opentsp-web/tinystories.py); without it the weights are synthetic.
+# The whole-model example against the numerical reference and the native simulator, and in the page.
+web-story-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source "${OPENTSP_TOOLCHAIN:-$HOME/.local/opt/opentsp-toolchain}/env.sh"
+    if [ -n "${OPENTSP_TINYSTORIES:-}" ]; then kind=(--checkpoint "$OPENTSP_TINYSTORIES"); else kind=(--synthetic 1); fi
+    "$PYTHON" opentsp-web/tinystories.py "${kind[@]}"
+    "$PYTHON" opentsp-web/build.py --tinystories target/tinystories
+    cargo build --release -p tsp-iss
+    node --test opentsp-web/tests/story.test.mjs
+    node --test --test-name-pattern "writes a story" opentsp-web/tests/page.test.mjs

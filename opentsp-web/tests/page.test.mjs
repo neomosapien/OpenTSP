@@ -2,6 +2,7 @@
 // Programs arrive from links and files and leave as such. Needs Playwright and its browser: Chromium, or the one named by
 // OPENTSP_BROWSER (firefox, webkit). OPENTSP_SHOTS=DIR also writes screenshots.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -97,6 +98,97 @@ test('the first example runs and shows its result', async t => {
   assert.match(await page.textContent('#pane-results'), /44:0x9.*as expected.*100.*101.*115/s);
   assert.equal(await page.isVisible('#pane-problems'), false);
   await shot(page, '2-add');
+});
+
+test('the chip profile and the simulation speed are shown', async t => {
+  const page = await open(t);
+  const profile = () => page.textContent('#profile summary');
+  // before a run too
+  await page.waitForFunction(() => document.querySelector('#profile summary').textContent);
+  assert.match(await profile(), /^Chip profile mini: 16 lanes/);
+  // while it runs, too
+  await page.setInputFiles('#files', { name: 'long.ots', mimeType: '', buffer: Buffer.from(LONG) });
+  await page.waitForFunction(() => document.getElementById('source').value.includes('iterations'));
+  await page.click('#run');
+  await page.waitForFunction(() => /cycle [\d,]+ · simulation speed: [\d,]+ cycles\/s/.test(document.getElementById('status').textContent));
+  await page.click('#run');
+  await page.selectOption('#example', 'block');
+  await page.waitForFunction(() => /Chip profile ref/.test(document.querySelector('#profile summary').textContent));
+  assert.match(await profile(), /320 lanes.*220 MiB of SRAM.*4 matrix planes of 320 × 320.*16 vector ALUs/);
+  await page.click('#profile summary');
+  assert.match(await page.textContent('#profile table'), /20 superlanes of 16.*88 slices of 8,192 words, 320 bytes a word/s);
+  await page.click('#run');
+  await says(page, 'Ran 10,558 cycles');
+  const [, ms, speed] = /simulated in (\d+) ms · simulation speed: ([\d,]+) cycles\/s/.exec(await page.textContent('#status'));
+  // the two agree within their rounding
+  assert(Math.abs((Number(speed.replaceAll(',', '')) * Number(ms)) / 1000 / 10_558 - 1) < 0.1, `${speed} in ${ms} ms`);
+});
+
+test('the model writes a story, word by word and by itself', { skip: !existsSync(join(site, 'examples/tinystories.ots')) && 'the site has no story: just web-story-test' }, async t => {
+  const page = await open(t);
+  page.setDefaultTimeout(20_000);
+  const prompt = 'Once upon a time there was';
+  const chosen = count => page.waitForFunction(c => document.querySelectorAll('#choices li').length === 5 && window.told >= c, count);
+  await page.selectOption('#example', 'tinystories');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; A GPT-2'));
+  assert.equal(await page.textContent('#tale'), prompt);
+  assert.equal(await page.isDisabled('#word'), true);
+  await page.evaluate(() => {
+    window.told = 0;
+    let before = '';
+    new MutationObserver(() => {
+      const now = document.getElementById('tale').textContent;
+      if (now !== before) window.told++;
+      before = now;
+    }).observe(document.getElementById('tale'), { childList: true });
+  });
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.click('#word');
+  await chosen(2);
+  const two = await page.textContent('#tale');
+  await page.click('#tell');
+  await chosen(4);
+  await page.click('#tell');
+  await page.waitForFunction(() => !document.getElementById('word').disabled);
+  assert((await page.textContent('#tale')).startsWith(two));
+  assert.match(await page.textContent('#attached'), /^tinystories\.safetensors, 9\.\d MB/);
+  // no edits are lost by leaving, and the sheet the page wrote is no example any more
+  await page.click('#share');
+  await says(page, 'too large for a link');
+  await shot(page, '8-story');
+  await page.click('#tab-data');
+  await page.fill('#sheet', '; other');
+  assert.match(await page.textContent('#host'), /^The data sheet was edited/);
+  assert.equal(await page.isDisabled('#tell'), true);
+});
+
+test('a large weight package stays a file beside the sheet', async t => {
+  const page = await open(t);
+  // words of sevens in the format of the packer: a header, then the words
+  const names = Array.from({ length: 80 }, (_, k) => `x${k}`);
+  const size = 256 * 16;
+  const digest = createHash('sha256').update(Buffer.alloc(size, 7)).digest('hex');
+  const header = Object.fromEntries(names.map((name, k) => [name, { dtype: 'U8', shape: [256, 16], data_offsets: [k * size, (k + 1) * size] }]));
+  const text = Buffer.from(JSON.stringify({ __metadata__: { 'opentsp.profile': 'mini', ...Object.fromEntries(names.flatMap(name => [[`dtype.${name}`, '255'], [`sha256.${name}`, digest]])) }, ...header }));
+  const length = Buffer.alloc(8);
+  length.writeBigUInt64LE(BigInt(text.length));
+  const body = Buffer.alloc(names.length * size, 7);
+  const files = [
+    { name: 'big.safetensors', mimeType: '', buffer: Buffer.concat([length, text, body]) },
+    { name: 'big.ots', mimeType: '', buffer: Buffer.from(LONG.replace('.section', '.extern x4, slice=4, addr=0x0, size=0x100\n.section').replace(/bundle @cycle=1 [^]*/, '')) },
+    { name: 'big.txt', mimeType: '', buffer: Buffer.from('expect 4:0x10 = i8 7\n') },
+  ];
+  await page.setInputFiles('#files', files);
+  await page.waitForFunction(() => document.getElementById('source').value.includes('.extern x4'));
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  assert.equal(await page.inputValue('#sheet'), 'expect 4:0x10 = i8 7\n');
+  await page.click('#tab-data');
+  await page.click('#attached button');
+  assert.equal(await page.isVisible('#attached'), false);
+  await page.click('#run');
+  await says(page, 'A result is not the expected one');
 });
 
 test('an edited program gives another result, and the keyboard runs it', async t => {

@@ -5,9 +5,10 @@ import { Editor } from './editor.js';
 import { NONE, Recording, lowerBound } from './recording.js';
 import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
+import { Story } from './story.js';
 import { Timeline } from './timeline.js';
 import { TYPES, elements, width } from './values.js';
-import { $, download, el, plural } from './util.js';
+import { $, download, el, gunzip, plural } from './util.js';
 
 const LANES_SHOWN = 64;
 const PROBLEMS_SHOWN = 200;
@@ -16,6 +17,8 @@ const LINK_LONGEST = 60_000;
 /** The most bytes of files to open, and of text in the editors. */
 const FILES_LARGEST = 64 << 20;
 const TEXT_LARGEST = 8 << 20;
+/** A weight package up to this size opens as lines of the data sheet; a larger one stays a file beside it. */
+const WEIGHTS_AS_TEXT = 256 << 10;
 
 /** Where the page's files come from; the one-file build brings its own. */
 const files = globalThis.OPENTSP_FILES ?? {
@@ -59,8 +62,13 @@ let loading = null;
 let reference = { diagnostics: {}, lints: {} };
 let catalogue = [];
 /** The text that can be had again, because it was loaded, saved or put into a link. Other text is lost with the page. */
-let kept = { source: '', data: '' };
-/** The example shown, as {id, source, data}, or null. */
+let kept = { source: '', data: '', weights: null };
+/** The weight package beside the data sheet as {name, bytes}, or null. */
+let weights = null;
+/** The story of the whole-model example, or null, and whether it goes on by itself. */
+let story = null;
+let telling = false;
+/** The example shown, as {id, source, data, weights}, or null. */
 let example = null;
 /** The name of files to save. */
 let title = 'program';
@@ -201,7 +209,7 @@ function showResults(s) {
 
 // ---- checking and running
 
-const request = () => ({ source: editors.program.value, data: editors.data.value });
+const request = () => ({ source: editors.program.value, data: editors.data.value, weights });
 
 function refused(summary) {
   const p = summary.error;
@@ -209,24 +217,32 @@ function refused(summary) {
   showProblems(problemsOf(summary));
 }
 
-function finished({ summary: s, tables }, ms) {
+/** Cycles a second, in two digits. The browser's clock is too coarse for less than a millisecond. */
+function speed(cycles, ms) {
+  if (!(ms >= 1)) return 'too short to time';
+  const v = (cycles / ms) * 1000;
+  const unit = 10 ** Math.max(0, Math.floor(Math.log10(v)) - 1);
+  return `${n(Math.round(v / unit) * unit)} cycles/s`;
+}
+
+function finished({ summary: s, tables, ms }) {
   showResults(s);
   showRun(s, tables);
   showProblems(problemsOf(s));
   const ran = `Ran ${plural(s.last_cycle === null ? 0 : s.last_cycle + 1, 'cycle')}`;
-  const n = s.diagnostic_count;
+  const wrong = s.diagnostic_count;
   const met = s.expectations_met;
   let head;
   if (s.error) head = `The run ended early: ${s.error.message}`;
-  else if (n) head = `${ran} with ${plural(n, 'problem')}${met === null ? '' : met ? '; the results are as expected' : '; a result is not the expected one'}`;
+  else if (wrong) head = `${ran} with ${plural(wrong, 'problem')}${met === null ? '' : met ? '; the results are as expected' : '; a result is not the expected one'}`;
   else head = `${ran}${met === null ? '' : met ? '. Every result is as expected' : '. A result is not the expected one'}`;
   const detail = [
-    `${s.machine.profile} machine, ${s.machine.vlanes} lanes`,
     plural(s.recording.counts.executed, 'instruction'),
-    `simulated in ${ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`}`,
+    `simulated in ${ms < 1 ? 'less than 1 ms' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`}`,
+    `simulation speed: ${speed((s.last_cycle ?? -1) + 1, ms)}`,
     ...(s.recording.truncated_at === null ? [] : [`too long to show in full: the chip and the schedule end at cycle ${recording.last.toLocaleString('en')}`]),
   ];
-  status(head, detail.join(' · '), s.error || n || met === false ? 'bad' : met ? 'good' : '');
+  status(head, detail.join(' · '), s.error || wrong || met === false ? 'bad' : met ? 'good' : '');
 }
 
 /** Call the simulator for the text as it is now. Returns null when an edit or a stop made the answer useless. */
@@ -234,7 +250,9 @@ async function ask(op, progress, more = {}) {
   sim.stop();
   const mine = ++edition;
   try {
-    const reply = await sim.call(op, { ...request(), ...more }, [], c => mine === edition && progress?.(c));
+    const { source, data } = request();
+    const files = weights ? [weights.bytes] : [];
+    const reply = await sim.call(op, { source, data, ...more }, files, (c, ms) => mine === edition && progress?.(c, ms));
     return mine === edition ? reply : null;
   } catch (e) {
     if (mine !== edition || e instanceof Stopped) return null;
@@ -257,24 +275,32 @@ async function run() {
     }
   }
   clearTimeout(typing);
-  pause();
-  outdated();
+  // while the story goes on, the last run stays in view until the next one is there
+  if (!telling) {
+    pause();
+    outdated();
+  }
   $('notice').hidden = true;
-  const began = performance.now();
   const slow = setTimeout(() => status('Running…'), 250);
   busy(true);
-  const reply = await ask('run', c => status('Running…', `cycle ${c.toLocaleString('en')}`));
+  showStory();
+  const reply = await ask('run', (c, ms) => status('Running…', `cycle ${n(c)} · simulation speed: ${speed(c, ms)}`));
   clearTimeout(slow);
   if (!reply) return;
-  if (reply.summary.ok) finished(reply, performance.now() - began);
-  else refused(reply.summary);
+  if (!reply.summary.ok) return refused(reply.summary);
+  const told = story?.sheet === editors.data.value && !reply.summary.error && story.read(reply.summary.results);
+  if (!told && story) story.done = false;
+  finished(reply);
+  showStory();
 }
 
 function stop() {
+  telling = false;
   edition++;
   sim.stop();
   busy(false);
   status('Stopped', 'Press Run to start again.');
+  showStory();
 }
 
 /** After an edit: look for mistakes, and say that the results are those of the earlier text. */
@@ -290,6 +316,7 @@ async function check() {
 }
 
 function changed() {
+  telling = false;
   edition++; // an answer on its way is about the older text
   if (running) {
     sim.stop();
@@ -298,6 +325,7 @@ function changed() {
   }
   pause();
   outdated();
+  showStory();
   clearAddress();
   clearTimeout(typing);
   typing = setTimeout(() => sim && check(), 350);
@@ -314,8 +342,36 @@ function outdated() {
   editors.program.executing(new Set());
 }
 
+/** What the program runs on, above the floorplan. */
+function showProfile(machine) {
+  const c = JSON.parse(machine.config);
+  const { vlanes, superlanes, registers, queues } = machine;
+  const { slices, words_per_slice: words } = c.sram;
+  const bytes = slices * words * vlanes;
+  const memory = bytes < 1 << 20 ? `${n(bytes >> 10)} KiB` : `${n(Math.round(bytes / (1 << 20)))} MiB`;
+  const planes = 2 * c.mxm.planes_per_hemisphere;
+  const alus = queues.filter(q => q.unit === 'VXM').length;
+  const cycles = key => plural(c.timing[key].d_func, 'cycle');
+  $('profile').querySelector('summary').replaceChildren(
+    el('b', {}, `Chip profile ${machine.profile}: `),
+    ...[plural(vlanes, 'lane'), `${memory} of SRAM`, `${planes} matrix planes of ${c.mxm.rows} × ${vlanes}`, `${alus} vector ALUs`].map(x => el('span', {}, x)),
+  );
+  const rows = {
+    Lanes: `${vlanes}: ${plural(superlanes, 'superlane')} of ${vlanes / superlanes}`,
+    Streams: `${c.geometry.streams_per_row} eastward and ${c.geometry.streams_per_row} westward, each with ${registers} registers`,
+    Memory: `${slices} slices of ${n(words)} words, ${vlanes} bytes a word`,
+    'Matrix unit': `${planes} planes of ${c.mxm.rows} rows of i8, or ${c.mxm.f16_rows} rows of f16 on a pair of planes`,
+    'Vector unit': `${alus} ALUs, each on all lanes`,
+    'Instruction queues': `${queues.length}, each ${n(c.icu.iq_depth)} deep`,
+    'Chip-to-chip links': `${c.c2c.links}, looped back here`,
+    Latency: `memory ${cycles('mem')}, vector ALU ${cycles('vxm')}, matrix product ${cycles('mxm_abc')}, switch ${cycles('sxm')}`,
+  };
+  $('profile').querySelector('table').replaceChildren(...Object.entries(rows).map(([k, v]) => el('tr', {}, el('td', {}, k), el('td', {}, v))));
+}
+
 /** The chip before a run. */
 function showMachine(machine) {
+  showProfile(machine);
   $('view').hidden = $('output').hidden = false;
   chip.show(machine, null);
   chip.draw();
@@ -348,6 +404,7 @@ function showRun(summary, tables) {
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
   $('has-schedule').hidden = false;
+  showProfile(recording.machine);
   chip.show(recording.machine, recording);
   timeline.show(recording);
   $('scrub').max = $('cycle').max = recording.last;
@@ -494,7 +551,7 @@ function tip(content, e) {
 
 // ---- what is in the editors
 
-const same = (a, b) => a !== null && a.source === b.source && a.data === b.data;
+const same = (a, b) => a !== null && a.source === b.source && a.data === b.data && a.weights === b.weights;
 
 function notify(...words) {
   $('notice').hidden = false;
@@ -507,21 +564,35 @@ function clearAddress() {
   if (location.hash) history.replaceState(null, '', location.href.split('#')[0]);
 }
 
+/** Say which weight package lies beside the data sheet. */
+function showWeights() {
+  $('attached').hidden = !weights;
+  document.querySelector('[data-save=safetensors]').hidden = !weights;
+  if (!weights) return;
+  const remove = el('button', { class: 'link', onclick: () => ((weights = null), showWeights(), changed()) }, 'Remove');
+  $('attached').replaceChildren(el('b', {}, weights.name), `, ${(weights.bytes.length / 1e6).toFixed(1)} MB of weights, fills the memory first. A line below wins over it. `, remove);
+}
+
 /** Put a program and its data into the editors. Edits it replaces can be brought back. */
 function load(project, name) {
   if (project.source.length + project.data.length > TEXT_LARGEST) throw new Error('This is too large for the editors.');
-  const before = { ...request(), example, title };
+  const before = { ...request(), example, title, story };
   const lost = !same(kept, before);
   clearTimeout(typing);
   edition++;
   sim.stop();
   busy(false);
-  kept = { source: project.source, data: project.data };
+  telling = false;
+  weights = project.weights ?? null;
+  story = project.story ?? null;
+  kept = { source: project.source, data: project.data, weights };
   title = name;
   editors.program.value = project.source;
   editors.data.value = project.data;
+  showWeights();
   select($('tab-ots'));
   forget();
+  showStory();
   showProblems([]);
   $('pane-results').replaceChildren(el('p', { class: 'quiet' }, 'Run the program to see its results.'));
   status(...READY);
@@ -532,7 +603,7 @@ function load(project, name) {
     clearAddress();
     load(before, before.title);
     ({ example } = before);
-    kept = { source: null, data: null };
+    kept = { source: null, data: null, weights: null };
     $('example').value = '';
     $('notice').hidden = true;
   };
@@ -560,6 +631,11 @@ async function loadExample(id) {
   if (!x) throw new Error('There is no such example.');
   const [source, other] = await Promise.all([text(`examples/${x.source}`), files.bytes(`examples/${x.data ?? x.case}`)]);
   const project = x.case ? await open('case', other, new TextEncoder().encode(source)) : { source, data: new TextDecoder().decode(other) };
+  if (x.weights) {
+    const [bytes, host] = await Promise.all([x.weights, x.story].map(async f => gunzip(await files.bytes(`examples/${f}`))));
+    project.weights = { name: x.weights.replace(/\.gz$/, ''), bytes };
+    project.story = new Story(JSON.parse(new TextDecoder().decode(host)), project.data);
+  }
   if (mine !== arrival) return;
   load(project, id);
   example = { id, ...kept };
@@ -572,19 +648,26 @@ async function openFiles(list) {
   const all = [...list];
   if (all.reduce((sum, f) => sum + f.size, 0) > FILES_LARGEST) throw new Error('These files are too large for the page.');
   const read = end => Promise.all(all.filter(f => f.name.toLowerCase().endsWith(end)).map(async f => new Uint8Array(await f.arrayBuffer())));
-  const [programs, objects, sheets, weights] = await Promise.all(['.ots', '.elf', '.txt', '.safetensors'].map(read));
-  if (programs.length + objects.length + sheets.length + weights.length < all.length) {
+  const [programs, objects, sheets, packages] = await Promise.all(['.ots', '.elf', '.txt', '.safetensors'].map(read));
+  if (programs.length + objects.length + sheets.length + packages.length < all.length) {
     throw new Error('The page opens programs (.ots), data sheets (.txt), objects (.elf) and weights (.safetensors).');
   }
   if (programs.length + objects.length > 1) throw new Error('Open one program or one object at a time.');
   const decode = bytes => new TextDecoder().decode(bytes);
   // a sheet or weights alone belong to the program that is here, a program alone starts with an empty sheet
   let { source, data } = request();
+  let attached = programs.length || objects.length ? null : weights;
+  const small = packages.filter(p => p.length <= WEIGHTS_AS_TEXT);
+  if (packages.length > small.length + 1) throw new Error('Open one large weight package at a time.');
+  if (packages.length > small.length) {
+    const large = all.find(f => f.size > WEIGHTS_AS_TEXT && /\.safetensors$/i.test(f.name));
+    attached = { name: large.name, bytes: packages.find(p => !small.includes(p)) };
+  }
   if (programs.length) [source, data] = [decode(programs[0]), ''];
-  if (objects.length) ({ source, data } = await open('object', objects[0], ...weights));
+  if (objects.length) ({ source, data } = await open('object', objects[0], ...small));
   if (sheets.length) data = sheets.map(decode).join('\n');
   if (!objects.length) {
-    for (const w of weights) {
+    for (const w of small) {
       const { data: lines } = await open('weights', w);
       const names = new Set(lines.split('\n').map(l => l.split(' ')[0]));
       const others = data.split('\n').filter(l => !names.has(/^\s*([^\s=]+)\s*=/.exec(l)?.[1]));
@@ -593,7 +676,7 @@ async function openFiles(list) {
   }
   if (mine !== arrival) return;
   const main = all.find(f => /\.(ots|elf)$/i.test(f.name));
-  load({ source, data }, main ? main.name.replace(/\.\w+$/, '') : title);
+  load({ source, data, weights: attached }, main ? main.name.replace(/\.\w+$/, '') : title);
   example = null;
   $('example').value = '';
   clearAddress();
@@ -608,6 +691,7 @@ async function save(kind) {
     kept = { ...kept, [place === 'program' ? 'source' : 'data']: editors[place].value };
     return download(name, editors[place].value, 'text/plain');
   }
+  if (kind === 'safetensors') return download(name, weights.bytes);
   clearTimeout(typing);
   const before = [$('status').className, ...$('status').childNodes];
   busy(true);
@@ -626,6 +710,7 @@ async function save(kind) {
 async function share() {
   const now = request();
   const plain = same(example, now);
+  if (weights && !plain) throw new Error('The weights are too large for a link. Save the program, the data sheet and the weights as files instead.');
   const hash = plain ? `#example=${example.id}` : `#p=${await pack(now)}`;
   const link = location.href.split('#')[0] + hash;
   if (link.length > LINK_LONGEST) throw new Error('This program and its data are too long for a link. Save them as files instead.');
@@ -663,6 +748,63 @@ async function openAddress() {
   return true;
 }
 
+// ---- the story
+
+/** The text so far, and the likeliest tokens the last word was chosen from. */
+function showStory() {
+  $('story').hidden = !story;
+  if (!story) return;
+  const { choices, last, ended, full } = story;
+  const own = editors.data.value === story.sheet;
+  // the last run was the story's, and nothing was edited since
+  const told = own && story.done && (fresh || running);
+  $('tale').replaceChildren(story.text, ...(last ? [el('b', {}, last)] : []));
+  const widest = choices?.[0].share;
+  const percent = x => (x < 0.005 ? '<1%' : `${Math.round(100 * x)}%`);
+  $('choices').replaceChildren(
+    ...(choices ?? []).map(c => el('li', {}, el('span', {}, JSON.stringify(c.text.trimStart() || c.text).slice(1, -1)), el('i', { style: `width: ${(100 * c.share) / widest}%` }), el('span', {}, percent(c.share)))),
+  );
+  const over = ended || full;
+  $('word').disabled = running || telling || !told || over;
+  $('tell').disabled = !telling && (running || !told || over);
+  $('tell').textContent = telling ? 'Stop writing' : 'Write on';
+  const each = `Each run reads one token and scores ${n(story.candidates)} of the ${n(story.vocabulary)} tokens for the next. Then the page does the work of a host: it takes the likeliest one and files its keys and values into the cache, as lines of the data sheet.`;
+  $('credit').textContent = story.source ? `The weights are those of ${story.source}, for research use only.` : 'The weights are synthetic: they have the right shapes and no meaning.';
+  $('host').textContent =
+    !own
+      ? 'The data sheet was edited, so the story does not go on from it. Choose the example again to start over.'
+      : ended && told
+        ? 'The model has ended its story.'
+        : full && told
+          ? 'The cache of this program is full: it holds 64 tokens.'
+          : told || telling || running
+            ? each
+            : `Run the program: all ${story.layers} layers of the model read the last token and score the next one.`;
+}
+
+/** Run the model for the token chosen last. */
+function nextWord() {
+  const data = story.next();
+  if (same(kept, request())) kept = { ...kept, data };
+  editors.data.value = data;
+  clearAddress();
+  return run();
+}
+
+async function tell() {
+  if (telling) {
+    telling = false;
+    return showStory();
+  }
+  telling = true;
+  const mine = story;
+  // a stop, an edit, another program or a run that failed ends it
+  while (telling && story === mine && story.done && !story.ended && !story.full) await nextWord();
+  if (story !== mine) return;
+  telling = false;
+  showStory();
+}
+
 // ---- wiring
 
 const act = f => async (...a) => {
@@ -696,6 +838,8 @@ for (const list of document.querySelectorAll('[role=tablist]')) {
   });
 }
 
+$('word').onclick = act(nextWord);
+$('tell').onclick = act(tell);
 $('play').onclick = () => (playing ? jump(cycle) : play());
 $('back').onclick = () => jump(cycle - 1);
 $('next').onclick = () => jump(cycle + 1);

@@ -1,0 +1,63 @@
+// The whole-model example of a site built with `--tinystories`: the page's host logic drives the module from token to token, as
+// the numerical reference chose them, and the native simulator gives the same output.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
+import { Story } from '../site/js/story.js';
+import { Module, config, execute, root, site } from './harness.mjs';
+
+const read = end => readFileSync(join(site, 'examples', `tinystories.${end}`));
+assert(existsSync(join(site, 'examples/tinystories.ots')), `${site} holds no story: just web-story-test`);
+const source = String(read('ots'));
+const first = String(read('txt'));
+const weights = gunzipSync(read('safetensors.gz'));
+const host = JSON.parse(gunzipSync(read('json.gz')));
+
+const m = new Module();
+const run = (data, more = {}) => {
+  const r = m.call('run', { source, data, ...more }, [weights]);
+  assert(r.summary.ok && !r.summary.error, JSON.stringify(r.summary.error));
+  assert.equal(r.summary.diagnostic_count, 0);
+  return r;
+};
+
+/** The output of the native simulator for the input of a run. */
+async function native(input) {
+  const program = join(process.env.CARGO_TARGET_DIR ?? join(root, 'target'), 'release/tsp-iss');
+  const r = await execute(program, [config('ref'), '--trace', '--lint'], input);
+  assert.equal(r.code, 0, r.err);
+  return r.out;
+}
+
+test('every layer gives the words of the numerical reference, and the native simulator the same output', async t => {
+  const r = run(first, { trace: true });
+  assert.equal(r.summary.expectations_met, true);
+  assert.equal(r.summary.results.length, 3 * host.layers + 1 + host.scores.length);
+  assert.equal(r.summary.recording.truncated_at, null);
+  const output = await native(r.input);
+  assert(output.length > 1e6 && output.equals(r.output));
+  t.diagnostic(`${r.summary.last_cycle + 1} cycles, ${output.length} bytes equal`);
+});
+
+// twelve tokens fill cache slots in two rows of the key memory
+test('the story goes on as the reference tells it', async () => {
+  const story = new Story(host, first);
+  const shares = [];
+  for (let k = 0; k < 12; k++) {
+    const data = k ? story.next() : first;
+    assert(story.read(run(data).summary.results));
+    shares.push(story.choices[0].share);
+  }
+  assert.deepEqual(story.chosen, host.reference.slice(0, 12));
+  assert.equal(story.text + story.last, host.prompt + Buffer.from(story.chosen.map(k => host.tokens[k]).join(''), 'latin1'));
+
+  // the last sheet: the native simulator agrees, and one cache word less gives other scores
+  const last = run(story.sheet, { trace: true });
+  assert((await native(last.input)).equals(last.output));
+  const slot = story.sheet.split('\n').findLast(l => / = hex /.test(l));
+  assert(story.read(run(story.sheet.replace(`${slot}\n`, '')).summary.results));
+  assert.notEqual(story.choices[0].share, shares.at(-1));
+  assert.equal(story.read(run('').summary.results), false);
+});

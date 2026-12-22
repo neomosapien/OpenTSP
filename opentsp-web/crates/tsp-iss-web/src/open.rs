@@ -17,7 +17,7 @@ pub struct Project {
     pub data: String,
 }
 
-fn refused(place: &'static str, e: &AsmError) -> Problem {
+pub(crate) fn refused(place: &'static str, e: &AsmError) -> Problem {
     Problem { place, line: None, code: Some(e.code.as_str()), message: e.msg.clone() }
 }
 

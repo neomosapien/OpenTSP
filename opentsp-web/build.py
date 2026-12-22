@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build the browser playground: a directory of static files that any web server can offer.
 
-  python3 opentsp-web/build.py [--out DIR] [--single FILE]
+  python3 opentsp-web/build.py [--out DIR] [--single FILE] [--tinystories DIR]
 
 compiles the simulator to WebAssembly (cargo, target wasm32-unknown-unknown) and puts it into DIR (default target/web) with the page,
 the examples and the reference texts. `--single FILE` also writes everything into one HTML file.
+`--tinystories DIR` adds the whole-model example that `tinystories.py` left in DIR.
 
 The page has no other build step: no package manager, bundler or generated bindings."""
 import argparse
@@ -58,7 +59,18 @@ def reference():
     return {"diagnostics": encoding["diagnostics"], "lints": LINTS, "instructions": instructions}
 
 
-def examples(out):
+STORY = {
+    "id": "tinystories",
+    "group": "Whole model",
+    "title": "TinyStories GPT-2: 8 layers write a story",
+    "source": "tinystories.ots",
+    "data": "tinystories.txt",
+    "weights": "tinystories.safetensors.gz",
+    "story": "tinystories.json.gz",
+}
+
+
+def examples(out, stories):
     """Copy the examples; a program case of tests/programs is copied as it is, and the page converts it."""
     listed = json.loads((HERE / "examples/index.json").read_text())
     for x in listed:
@@ -71,10 +83,14 @@ def examples(out):
         else:
             for key in ("source", "data"):
                 shutil.copyfile(HERE / "examples" / x[key], out / x[key])
+    if stories:
+        for key in ("source", "data", "weights", "story"):
+            shutil.copyfile(stories / STORY[key], out / STORY[key])
+        listed.append(STORY)
     (out / "index.json").write_text(json.dumps(listed, ensure_ascii=False))
 
 
-def site(out):
+def site(out, stories=None):
     """Fill `out` with the site."""
     wasm = module()
     if out.exists() and any(out.iterdir()) and not (out / MODULE).exists():
@@ -84,12 +100,12 @@ def site(out):
     (out / "examples").mkdir()
     shutil.copyfile(wasm, out / MODULE)
     (out / "reference.json").write_text(json.dumps(reference(), ensure_ascii=False))
-    examples(out / "examples")
+    examples(out / "examples", stories)
 
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "sim", "editor", "recording", "chip", "timeline", "app"]
+    order = ["util", "values", "share", "story", "sim", "editor", "recording", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")
@@ -124,8 +140,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "target/web", help="the directory of the site (default target/web)")
     parser.add_argument("--single", type=Path, metavar="FILE", help="also write the site as one HTML file")
+    parser.add_argument("--tinystories", type=Path, metavar="DIR", help="add the whole-model example made by tinystories.py")
     args = parser.parse_args()
-    site(args.out)
+    if args.tinystories and not (args.tinystories / STORY["source"]).exists():
+        sys.exit(f"build.py: {args.tinystories} holds no example: make it with opentsp-web/tinystories.py")
+    site(args.out, args.tinystories)
     if args.single:
         single(args.out, args.single)
     size = sum(p.stat().st_size for p in args.out.rglob("*") if p.is_file())

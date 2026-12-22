@@ -98,8 +98,9 @@ fn a_bad_statement_is_refused_at_its_line() {
 
 #[test]
 fn problems_say_where_they_are() {
-    let error =
-        |source: &str, data: &str, config: Option<&str>| -> Value { check(source, data, config)["error"].clone() };
+    let error = |source: &str, data: &str, config: Option<&str>| -> Value {
+        check(&Request { config: config.map(str::to_string), ..Request::new(source, data) })["error"].clone()
+    };
     let e = error(PROGRAM, "x = i8 1\nH dma zz 1", None);
     assert_eq!((&e["place"], &e["line"]), (&json!("data"), &json!(2)));
     let e = error(&format!("{PROGRAM}bundle @cycle=0 {{\n  MEM[4]: reed x\n}}\n"), "", None);
@@ -108,7 +109,7 @@ fn problems_say_where_they_are() {
     assert_eq!((&e["code"], &e["line"]), (&json!("OTS-E-ASM-003"), &json!(2)));
     let e = error(PROGRAM, "", Some("{}"));
     assert_eq!(e["place"], json!("profile"));
-    assert_eq!(check(PROGRAM, "x = i8 1", None)["ok"], json!(true));
+    assert_eq!(check(&Request::new(PROGRAM, "x = i8 1"))["ok"], json!(true));
 }
 
 /// An edited profile changes the machine: with a slower VXM the sum is not there when the write reads it.

@@ -239,6 +239,33 @@ fn an_object_and_its_weights_open_as_text() {
     assert_eq!(tsp_iss_web::assemble(&p.source, None).unwrap().object(), a.object());
     assert_eq!(open::weights(&package).unwrap(), p.data);
     let expect = c.request.data.lines().last().unwrap();
-    let s = go(&Request::new(p.source, format!("{}{expect}\n", p.data))).unwrap().summary;
-    assert_eq!(s["expectations_met"], json!(true));
+    let written = go(&Request::new(p.source.clone(), format!("{}{expect}\n", p.data))).unwrap();
+    assert_eq!(written.summary["expectations_met"], json!(true));
+
+    // the package beside a sheet that only checks: the same run, and the same input for the native simulator
+    let attached = Request { weights: vec![package.clone()], ..Request::new(p.source.clone(), expect) };
+    let done = go(&attached).unwrap();
+    assert_eq!((done.summary["expectations_met"].clone(), done.input), (json!(true), written.input));
+    // a line of the sheet wins over the package
+    let other = go(&Request { data: format!("x = i8 0\n{expect}"), ..attached.clone() }).unwrap();
+    assert_eq!(other.summary["expectations_met"], json!(false));
+    // a package that is given twice, of another size or damaged is refused as data
+    let short = p.source.replace("size=0x1", "size=0x2");
+    assert_ne!(short, p.source);
+    for (source, weights) in [
+        (&p.source, vec![package.clone(), package.clone()]),
+        (&short, vec![package.clone()]),
+        (&p.source, vec![package[..package.len() - 1].to_vec()]),
+    ] {
+        let refused = go(&Request { weights, ..Request::new(source.clone(), expect) }).err().unwrap();
+        assert_eq!(refused.place, "data", "{refused:?}");
+    }
+}
+
+/// The first and the last report of the progress mark the simulation, however short it is.
+#[test]
+fn the_progress_starts_and_ends_the_run() {
+    let mut seen = Vec::new();
+    let done = tsp_iss_web::run(&vec_add().request, &mut |c| seen.push(c)).unwrap();
+    assert_eq!(seen, [0, done.recording.last_cycle().unwrap()]);
 }

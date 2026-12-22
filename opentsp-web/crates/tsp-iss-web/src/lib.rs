@@ -15,7 +15,7 @@ pub mod data;
 pub mod open;
 pub mod record;
 
-use data::Sheet;
+use data::{Sheet, Word};
 use ots_asm::Program;
 use ots_format::text::Images;
 use ots_isa::{queue_name, AsmError, Isa};
@@ -43,6 +43,8 @@ pub struct Request {
     pub source: String,
     /// The data sheet: weights, preloaded words, host events, words to show and to check.
     pub data: String,
+    /// Weight packages (`.safetensors`), as `--weights` takes them. They fill the externs before the data sheet does.
+    pub weights: Vec<Vec<u8>>,
     /// A machine profile (JSON text). It wins over the program's `.profile` line, as `--config` does.
     pub config: Option<String>,
     /// The run stops with an error before a cycle beyond this one.
@@ -59,6 +61,7 @@ impl Request {
         Request {
             source: source.into(),
             data: data.into(),
+            weights: Vec::new(),
             config: None,
             max_cycles: DEFAULT_MAX_CYCLES,
             limits: Limits::default(),
@@ -69,6 +72,8 @@ impl Request {
 
 /// The cycle budget when the request names none.
 pub const DEFAULT_MAX_CYCLES: u64 = 10_000_000;
+
+const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// The largest budget: a cycle fits the 32-bit columns of the event tables.
 pub const MAX_CYCLES: u64 = u32::MAX as u64 - 1;
@@ -213,8 +218,13 @@ impl Assembled {
         let mut s = ots_format::text::input_text(&self.images);
         for w in &sheet.words {
             s += &format!("S {:x} {:x}", w.slice, w.addr);
-            for b in &w.bytes {
-                s += &format!(" {b:x}");
+            // ten million bytes for a whole model: each is written without the formatter
+            for &b in &w.bytes {
+                s.push(' ');
+                if b > 15 {
+                    s.push(DIGITS[usize::from(b >> 4)] as char);
+                }
+                s.push(DIGITS[usize::from(b & 15)] as char);
             }
             s.push('\n');
         }
@@ -273,14 +283,31 @@ pub struct Outcome {
     pub recording: Recording,
 }
 
-/// Assemble the program and read the data sheet without running: the machine, or every problem found.
-pub fn check(source: &str, sheet: &str, config: Option<&str>) -> Value {
-    let a = match assemble(source, config) {
+/// The words of the weight packages, then those of the data sheet, which win.
+fn read_data(r: &Request, a: &Assembled) -> Result<Sheet, Problem> {
+    let mut tensors = std::collections::BTreeMap::new();
+    for package in &r.weights {
+        ots_format::read_weights(package, Some(a.profile.name()), r.config.as_deref())
+            .and_then(|more| ots_format::merge_preloads(&mut tensors, more))
+            .map_err(|e| open::refused(DATA, &e))?;
+    }
+    // an extern without a tensor is left to the sheet
+    let bound: Vec<_> = a.program.externs.iter().filter(|x| tensors.contains_key(&x.name)).cloned().collect();
+    let words = ots_format::bind_weights(&bound, &tensors).map_err(|e| open::refused(DATA, &e))?;
+    let mut sheet = Sheet::parse(&r.data, a)?;
+    let first = words.iter().map(|w| Word { slice: w.slice as u8, addr: w.addr as u32, bytes: w.word.to_vec() });
+    sheet.words.splice(0..0, first);
+    Ok(sheet)
+}
+
+/// Assemble the program and read its data without running: the machine, or every problem found.
+pub fn check(r: &Request) -> Value {
+    let a = match assemble(&r.source, r.config.as_deref()) {
         Ok(a) => a,
         Err(p) => return refusal(&p, &[]),
     };
     let warnings: Vec<Value> = a.warnings.iter().map(Problem::json).collect();
-    match Sheet::parse(sheet, &a).and_then(|s| parse_input(&a, &s).map(|_| ())) {
+    match read_data(r, &a).and_then(|s| parse_input(&a, &s).map(|_| ())) {
         Ok(()) => json!({"ok": true, "machine": a.machine_json(), "warnings": warnings}),
         Err(p) => refusal(&p, &a.warnings),
     }
@@ -304,10 +331,12 @@ fn parse_input(a: &Assembled, sheet: &Sheet) -> Result<(String, input::Program),
     Ok((text, program))
 }
 
-/// Assemble and run. `progress` is told the cycle now and then; the host may use it to show that a long run is alive.
+/// Assemble and run. `progress` is told the cycle now and then; the host may use it to show that a long run is alive. The
+/// first call comes when the machine is ready to start and the last when it has stopped, so the time between them is that
+/// of the simulation.
 pub fn run(r: &Request, progress: &mut dyn FnMut(u64)) -> Result<Outcome, Problem> {
     let a = assemble(&r.source, r.config.as_deref())?;
-    let sheet = Sheet::parse(&r.data, &a)?;
+    let sheet = read_data(r, &a)?;
     let (text, program) = parse_input(&a, &sheet)?;
     // the width the native harness picks: a narrow machine for the profiles of at most 20 superlanes
     if a.geom.vlanes as usize <= NARROW_LANES {
@@ -354,7 +383,9 @@ fn run_lanes<const L: usize>(
     }
     let mut trace = TraceObserver::new(&mut output, r.trace);
     trace.lint = r.trace;
+    progress(0);
     let result = m.run(r.max_cycles.min(MAX_CYCLES), &mut Tap::new(&mut trace, &mut recording, progress));
+    progress(recording.last_cycle().unwrap_or(0));
     let result = result.and_then(|sum| match links.lock().unwrap().unused_fault() {
         Some((link, cycle)) => {
             Err(RunError::Input(format!("F link: no vector is sent on link {link} in cycle {cycle:x}")))

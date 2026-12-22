@@ -9,7 +9,15 @@ let module = null;
 let instance = null;
 let current = 0;
 
-const imports = { env: { tsp_progress: cycle => postMessage({ id: current, cycle }) } };
+/** The first and the last report of a run enclose the simulation: assembling and copying are not in it. */
+let clock = null;
+function progress(cycle) {
+  const now = performance.now();
+  clock ??= { began: now };
+  clock.ms = now - clock.began;
+  if (cycle) postMessage({ id: current, cycle, ms: clock.ms });
+}
+const imports = { env: { tsp_progress: progress } };
 
 function result(kind) {
   const x = instance.exports;
@@ -27,11 +35,13 @@ function call(op, args) {
     new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes);
     x.tsp_arg(at, bytes.length);
   }
+  clock = null;
   x.tsp_call(op);
   const reply = { summary: JSON.parse(new TextDecoder().decode(result(SUMMARY))) };
   if (op === RUN || op === OBJECT) reply.output = result(OUTPUT);
   if (op === RUN) {
     reply.input = result(INPUT);
+    reply.ms = clock?.ms;
     if (reply.summary.ok) reply.tables = Array.from({ length: TABLES }, (_, k) => result(k));
   }
   return reply;
