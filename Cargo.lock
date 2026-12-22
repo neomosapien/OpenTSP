@@ -401,6 +401,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tsp-iss-web"
+version = "0.1.0"
+dependencies = [
+ "ots-asm",
+ "ots-format",
+ "ots-isa",
+ "ots-profile",
+ "serde_json",
+ "tsp-iss",
+ "tsp-numerics",
+]
+
+[[package]]
 name = "tsp-numerics"
 version = "0.1.0"
 dependencies = [
