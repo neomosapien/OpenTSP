@@ -54,7 +54,18 @@ def reference():
     if missing:
         sys.exit(f"build.py: isa.md has no row for {', '.join(missing)}")
     instructions = [
-        {"name": rows[i["name"]][0], "assembly": i["assembly"], "about": rows[i["name"]][1].replace("`", "")} for i in encoding["instructions"]
+        {
+            "name": i["name"],
+            "title": rows[i["name"]][0],
+            "about": rows[i["name"]][1].replace("`", ""),
+            "mnemonic": i["mnemonic"],
+            "assembly": i["assembly"],
+            "units": i["units"],
+            "timing": i["timing"],
+            # its operands on streams, and how many neighbouring ones each takes
+            "streams": {v["name"]: str(v["streams"]) for v in i["variables"] if "streams" in v},
+        }
+        for i in encoding["instructions"]
     ]
     return {"diagnostics": encoding["diagnostics"], "lints": LINTS, "instructions": instructions}
 
@@ -114,7 +125,7 @@ def site(out, stories=None):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "tokens", "story", "lessons", "sim", "editor", "recording", "stages", "die", "chip", "timeline", "app"]
+    order = ["util", "values", "share", "tokens", "story", "lessons", "sim", "editor", "recording", "explain", "stages", "die", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")

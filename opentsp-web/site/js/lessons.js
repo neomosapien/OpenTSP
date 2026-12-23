@@ -1,6 +1,6 @@
 // The guided lessons. A lesson is a program that does not do its task yet. After each run the page runs the learner's program once
 // more on other numbers, which the page does not show, and that run decides: a program that is right by luck does not pass.
-import { $, el, plural } from './util.js';
+import { $, el, plural, prose } from './util.js';
 
 /** The goals of a lesson as [{text, met}], by the summary of the run on the other numbers; without one, met is null. */
 export function goals(lesson, summary = null) {
@@ -13,8 +13,6 @@ export function goals(lesson, summary = null) {
   ];
 }
 
-/** Text with its `code` as elements. */
-const words = text => text.split('`').map((part, k) => (k % 2 ? el('code', {}, part) : part));
 
 const MARKS = { true: ['✓', 'met', 'ok'], false: ['✗', 'not met', 'no'], null: ['○', 'open', 'quiet'] };
 
@@ -102,7 +100,7 @@ export class Lessons {
     if (!s.ok) return [`The check could not run your program: ${s.error.message}. Keep the names from the start of the lesson.`];
     if (this.#lucky) return ['It works for the numbers on the data sheet, but not for others. The lesson checks both.'];
     if (!passed) return ['Not there yet. The results and the problems of your run show why.'];
-    return [el('b', {}, this.#mine === null ? 'Solved. ' : 'This is the solution. '), ...words(this.current.done)];
+    return [el('b', {}, this.#mine === null ? 'Solved. ' : 'This is the solution. '), ...prose(this.current.done)];
   }
 
   /** One more hint. */
@@ -131,15 +129,15 @@ export class Lessons {
       if (l === x) b.setAttribute('aria-current', 'step');
       else b.removeAttribute('aria-current');
     });
-    $('lesson-text').replaceChildren(el('h2', {}, x.title), ...x.about.map(p => el('p', {}, words(p))), el('p', {}, el('b', {}, 'Your task: '), words(x.task)));
+    $('lesson-text').replaceChildren(el('h2', {}, x.title), ...x.about.map(p => el('p', {}, prose(p))), el('p', {}, el('b', {}, 'Your task: '), prose(x.task)));
     $('goals').replaceChildren(
       ...list.map(({ text, met }) => {
         const [mark, said, kind] = MARKS[met];
-        return el('li', {}, el('span', { class: kind, role: 'img', 'aria-label': said }, mark), el('span', {}, words(text)));
+        return el('li', {}, el('span', { class: kind, role: 'img', 'aria-label': said }, mark), el('span', {}, prose(text)));
       }),
     );
     $('hints').hidden = !shown;
-    $('hints').replaceChildren(...x.hints.slice(0, shown).map(h => el('li', {}, words(h))));
+    $('hints').replaceChildren(...x.hints.slice(0, shown).map(h => el('li', {}, prose(h))));
     $('lesson-end').replaceChildren(
       ...this.#verdict(passed),
     );

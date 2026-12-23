@@ -252,7 +252,11 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 #problem-list li { border-inline-start: 4px solid var(--signal); padding: 2px 0 2px 12px; margin-bottom: 14px; }
 #problem-list li.warning { border-color: var(--west); }
 #problem-list li.quiet { border-color: transparent; }
-#problem-list p { margin: 0 0 2px; overflow-wrap: anywhere; }
+#problem-list p { margin: 0 0 4px; overflow-wrap: anywhere; }
+#problem-list .what { font-size: 15px; }
+#problem-list details { margin: 0 0 4px; }
+#problem-list summary { cursor: pointer; }
+#problem-list p.quiet { font-size: 13px; }
 .where { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; }
 .where .link { font-weight: 700; }
 .where code { color: var(--soft); }

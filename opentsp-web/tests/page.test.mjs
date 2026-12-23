@@ -332,7 +332,13 @@ test('a run-time problem is explained at its line, and the repair makes it right
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
   await page.click('#run');
   await says(page, '2 problems; a result is not the expected one');
-  assert.match(await page.textContent('#problem-list li'), /line 21.*cycle 10.*VXM\[0\].*OTS-E-TIM-001.*too early or too late/s);
+  assert.match(
+    await page.textContent('#problem-list li'),
+    /line 21.*cycle 10.*VXM\[0\].*OTS-E-TIM-001.*the value had passed 1 cycle earlier, in cycle 9\..*To repair it: Start it 1 cycle earlier: in cycle 7, not 8\..*In the specification: /s,
+  );
+  // the second one follows from the first, and leads to its line
+  await page.click('#problem-list li:nth-child(2) .fix .link:text("line 21")');
+  assert.match(await caretLine(page, '#source'), /add\.i8/);
   // the page stands at the first problem
   assert.equal(await page.inputValue('#cycle'), '10');
   assert.equal(await page.textContent('#play'), 'Play');
@@ -348,11 +354,28 @@ test('a run-time problem is explained at its line, and the repair makes it right
   await says(page, 'Every result is as expected');
 });
 
+test('a collision names both lines, and a lesson keeps the repair until it is asked for', async t => {
+  const page = await open(t);
+  await edit(page, 'MEM[5]: read y, E:4', 'MEM[5]: read y, E:0');
+  await page.click('#run');
+  await page.waitForFunction(() => /same place of E:0/.test(document.getElementById('problem-list').textContent));
+  const lines = await page.locator('#problem-list li').filter({ hasText: 'OTS-E-SRF-002' }).locator('.where .link:text("line")').allTextContents();
+  assert.equal(lines.length, 2);
+  assert.notEqual(lines[0], lines[1]);
+  await page.selectOption('#example', 'lesson-meet');
+  await page.waitForFunction(() => /MEM\[8\]/.test(document.getElementById('source').value));
+  await page.click('#run');
+  await page.waitForSelector('#problem-list .what');
+  assert.equal(await page.locator('#problem-list .fix p').first().isVisible(), false);
+  await page.click('#problem-list .fix summary');
+  assert.match(await page.locator('#problem-list .fix p').first().textContent(), /^MEM\[8\] in line \d+ cannot start 1 cycle earlier\. So start MEM\[4\] in line \d+ and VXM\[0\] in line \d+ 1 cycle later\.$/);
+});
+
 test('a mistake is marked while typing, in the program and in the data', async t => {
   const page = await open(t);
   await edit(page, 'add.i8', 'add.i9');
   await says(page, 'The program has a mistake in line 20');
-  assert.match(await page.textContent('#problem-list'), /OTS-E-DEC-003.*add\.i9/s);
+  assert.match(await page.textContent('#problem-list'), /OTS-E-DEC-003.*add is an instruction, but not with this type.*It is written as add\.type dst, lhs, rhs\..*The assembler says: .*add\.i9/s);
   assert.equal(await page.locator('#pane-ots .gutter .error').textContent(), '20');
   await shot(page, '5-mistake');
   await page.click('#run');

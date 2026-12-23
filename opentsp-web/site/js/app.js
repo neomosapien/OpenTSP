@@ -2,6 +2,7 @@
 // the chip, and lists results, problems and the schedule.
 import { Chip } from './chip.js';
 import { Editor } from './editor.js';
+import { Causes, Forms, general, mistake, spoken } from './explain.js';
 import { NONE, Recording, lowerBound } from './recording.js';
 import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
@@ -10,7 +11,7 @@ import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
 import { TYPES, elements, width } from './values.js';
-import { $, download, el, gunzip, plural } from './util.js';
+import { $, download, el, gunzip, plural, prose } from './util.js';
 
 const LANES_SHOWN = 64;
 const PROBLEMS_SHOWN = 200;
@@ -33,14 +34,6 @@ const files = globalThis.OPENTSP_FILES ?? {
 };
 const text = async path => new TextDecoder().decode(await files.bytes(path));
 
-/** The diagnostics a first program meets, in plain words. The specification's text of every code comes after it. */
-const PLAIN = {
-  'OTS-E-TIM-001': 'The instruction read a stream, but no value was passing its unit in that cycle. It runs too early or too late, or nothing was sent.',
-  'OTS-E-DIR-001': 'The value moves away from this unit. Its writer has to be on the other side, or the stream has to run in the other direction (E or W).',
-  'OTS-E-SRF-002': 'Two instructions put a value in the same place of one stream in the same cycle.',
-  'OTS-E-MEM-001': 'A memory slice cannot read and write in the same bank in one cycle.',
-};
-
 const editors = {
   program: new Editor($('pane-ots'), { language: 'ots', label: 'Program', id: 'source' }),
   data: new Editor($('pane-data'), { language: 'data', label: 'Data sheet', id: 'sheet' }),
@@ -62,6 +55,7 @@ let playing = 0;
 /** What is on its way into the editors, as a promise, or null. */
 let loading = null;
 let reference = { diagnostics: {}, lints: {} };
+let forms = new Forms([]);
 let catalogue = [];
 /** The text that can be had again, because it was loaded, saved or put into a link. Other text is lost with the page. */
 let kept = { source: '', data: '', weights: null };
@@ -132,33 +126,52 @@ const lineLink = (place, line) => el('button', { class: 'link', onclick: () => s
 
 // ---- problems
 
-/** The problems of a reply as {kind, place, line, code, message, more, where}. */
+/**
+ * The problems of a reply as {kind, place, line, code, what, fix, note, cycle, where}. `what` and `fix` are explanations
+ * (explain.js), `note` is what the assembler or the specification says.
+ */
 function problemsOf(summary) {
-  const official = code => reference.diagnostics[code] ?? reference.lints[code] ?? '';
-  const refusal = (p, kind) => ({ kind, place: p.place, line: p.line, code: p.code, message: p.message });
+  const official = code => reference.diagnostics[code] ?? reference.lints[code];
+  const refusal = kind => p => {
+    const text = editors[p.place]?.value.split('\n')[p.line - 1];
+    const found = p.place === 'program' ? mistake(p, text, forms) : null;
+    return { kind, place: p.place, line: p.line, code: p.code, what: found?.what ?? [p.message], fix: found?.fix, note: found && `The assembler says: ${p.message}.` };
+  };
   const queues = new Map(summary.machine?.queues.map(q => [q.id, q.name]));
-  const event = kind => d => ({
-    kind,
-    place: 'program',
-    line: d.line,
-    code: d.code,
-    message: PLAIN[d.code] ?? official(d.code),
-    more: PLAIN[d.code] && official(d.code),
-    cycle: d.cycle,
-    where: queues.get(d.queue) ?? 'CU',
-  });
-  return [
-    ...(summary.ok ? [] : [refusal(summary.error, 'error')]),
-    ...(summary.recording?.diagnostics ?? []).map(event('error')),
-    ...summary.warnings.map(w => refusal(w, 'warning')),
-    ...(summary.recording?.lints ?? []).map(event('warning')),
-  ];
+  const { diagnostics = [], lints = [] } = summary.recording ?? {};
+  const causes = diagnostics.length ? new Causes(recording, forms, editors.program.value) : null;
+  const event = kind => (d, k) => {
+    const found = general(d.code);
+    const cause = kind === 'error' && k < PROBLEMS_SHOWN ? causes.of(d) : null;
+    return {
+      kind,
+      place: 'program',
+      line: d.line ?? cause?.line,
+      code: d.code,
+      what: cause?.what ?? found.what,
+      fix: cause ? cause.fix : found.fix,
+      note: `In the specification: ${official(d.code)}.`,
+      cycle: d.cycle,
+      where: queues.get(d.queue) ?? 'CU',
+    };
+  };
+  return [...(summary.ok ? [] : [refusal('error')(summary.error)]), ...diagnostics.map(event('error')), ...summary.warnings.map(refusal('warning')), ...lints.map(event('warning'))];
+}
+
+/** An explanation with its lines and cycles as links. */
+const linked = parts => parts.map(p => (typeof p === 'string' ? prose(p) : 'line' in p ? lineLink('program', p.line) : cycleLink(p.cycle)));
+
+/** How to repair a problem. In a lesson that is the exercise, so it waits until it is asked for. */
+function repair(fix) {
+  if (!fix) return null;
+  if (!lessons?.current) return el('p', { class: 'fix' }, el('b', {}, 'To repair it: '), ...linked(fix));
+  return el('details', { class: 'fix' }, el('summary', {}, 'Show how to repair it'), el('p', {}, ...linked(fix)));
 }
 
 function showProblems(problems) {
   for (const [place, editor] of Object.entries(editors)) {
     editor.mark(
-      problems.filter(p => p.place === place && p.line).map(p => ({ line: p.line, kind: p.kind, text: [p.code, p.message].filter(Boolean).join(': ') })),
+      problems.filter(p => p.place === place && p.line).map(p => ({ line: p.line, kind: p.kind, text: [p.code, spoken(p.what)].filter(Boolean).join(': ') })),
     );
   }
   $('tab-problems').replaceChildren('Problems', ...(problems.length ? [' ', el('b', {}, problems.length.toLocaleString('en'))] : []));
@@ -170,8 +183,9 @@ function showProblems(problems) {
         'li',
         { class: p.kind },
         el('p', { class: 'where' }, p.line ? lineLink(p.place, p.line) : null, p.where && el('span', {}, cycleLink(p.cycle), `, ${p.where}`), p.code && el('code', {}, p.code)),
-        el('p', {}, p.message),
-        p.more && el('p', { class: 'quiet' }, `In the specification: ${p.more}.`),
+        el('p', { class: 'what' }, ...linked(p.what)),
+        repair(p.fix),
+        p.note && el('p', { class: 'quiet' }, p.note),
       ),
     ),
     ...(problems.length ? [] : [el('li', { class: 'quiet' }, 'No problems.')]),
@@ -1178,6 +1192,7 @@ try {
   const [wasm, list, known] = await Promise.all([files.bytes('tsp_iss_web.wasm'), text('examples/index.json'), text('reference.json')]);
   const ready = await Simulator.load(wasm, files.worker());
   reference = JSON.parse(known);
+  forms = new Forms(reference.instructions);
   catalogue = JSON.parse(list);
   $('example').append(
     el('option', { value: '', disabled: true, hidden: true }, 'Your program'),

@@ -16,6 +16,9 @@ export function el(name, attributes = {}, ...children) {
   return e;
 }
 
+/** Text with its `code` as elements. */
+export const prose = text => text.split('`').map((part, k) => (k % 2 ? el('code', {}, part) : part));
+
 export const $ = id => document.getElementById(id);
 
 /** A canvas sized to its box in device pixels; returns its context, scaled to CSS pixels, and the size. */
