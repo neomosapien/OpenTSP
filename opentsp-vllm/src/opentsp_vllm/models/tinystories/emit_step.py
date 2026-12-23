@@ -131,7 +131,7 @@ class StepKit(eb.BlockKit):
 
 
 class Step:
-    def __init__(self, p, inp):
+    def __init__(self, p, inp, compact=False):
         if not 0 < inp.head_chunks <= MAX_HEAD_CHUNKS:
             raise ValueError(f"head_chunks must be 1..{MAX_HEAD_CHUNKS}")
         self.p, self.inp = p, inp
@@ -139,7 +139,7 @@ class Step:
         self.k = StepKit(p, f"model/ts_step_p{inp.pos:02d}", f"decode step at position {inp.pos}", SEED,
                          module="model", source="numpy-twin")
         self.layers = layer_inputs(inp)
-        self.blk = eb.Block(p, self.layers[0], kit=self.k, plan=self.plan, layer=0, full=False)
+        self.blk = eb.Block(p, self.layers[0], kit=self.k, plan=self.plan, layer=0, full=False, compact=compact)
         head_end = max((r.addr + r.words for r in self.plan.regions if r.kind == "head"), default=0)
         self.blk.f.base = max(0x200, -(-head_end // 16) * 16)
 
@@ -197,12 +197,12 @@ def layer_out(li):
     return exact_ref.layer_step(li.cfg, li.layer, li.x0, li.k_slots, li.v_slots, li.mask)[0]
 
 
-def build(p, pos, seed=SEED, w=None, head_chunks=HEAD_CHUNKS):
+def build(p, pos, seed=SEED, w=None, head_chunks=HEAD_CHUNKS, compact=False):
     """(program text, case) of the decode step at `pos` on profile `p`; `w`: weights other than the synthetic ones (the
-    real checkpoint, tests/showcase/tinystories/check_step.py)."""
+    real checkpoint, tests/showcase/tinystories/check_step.py); `compact`: the shorter schedule of the same step (`Block`)."""
     needs.SHOWCASE.check(p)
     inp = step_inputs(pos, seed, w, head_chunks)
-    st = Step(p, inp)
+    st = Step(p, inp, compact)
     st.run()
     text, case = st.k.done("step")
     marks = st.blk.marks

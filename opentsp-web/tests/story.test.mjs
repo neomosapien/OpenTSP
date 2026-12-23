@@ -63,10 +63,11 @@ test('the stages named in the program are those the chip is in', () => {
   // instructions only one kind of stage needs: the maximum of the softmax, the tanh of the GELU, the mask, and the
   // reciprocal root, by which the normalization and the softmax divide
   const layers = host.layers;
+  const calls = 4; // 16 heads, five to a softmax call
   const only = [
-    [/^reduce\.max\.f32/, /^Softmax$/, 16 * layers],
+    [/^reduce\.max\.f32/, /^Softmax$/, calls * layers],
     [/^tanh\.f32/, /^Feed-forward$/, 2 * layers],
-    [/^rsqrt\.f32/, /ormali|^Softmax$/, 2 * layers + 1 + 16 * layers],
+    [/^rsqrt\.f32/, /ormali|^Softmax$/, 2 * layers + 1 + calls * layers],
     [/^mask\.f16/, /^Attention scores$/, 16 * layers],
   ];
   for (const [kind, name, count] of only) assert.deepEqual(strays(r, stages, kind, name), [0, count], String(kind));

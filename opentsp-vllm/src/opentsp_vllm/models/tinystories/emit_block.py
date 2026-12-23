@@ -30,6 +30,7 @@ from opentsp_tools.programs import ref
 from opentsp_tools.programs.kernels import context as k_context, expand as k_expand, gelu as k_gelu, install as k_install
 from opentsp_tools.programs.kernels import layernorm as k_layernorm
 from opentsp_tools.programs.kernels import matvec_f16 as k_matvec, reduce_bcast as k_rb, scores as k_scores, softmax as k_softmax
+from opentsp_tools.programs.kernels import segment_total as k_total
 from opentsp_tools.programs.kernels import softmax_packed as k_spk, write_row as k_write_row
 from opentsp_tools.programs.kernels.flow import Flow, Vec
 from opentsp_tools.stations import ScheduleError
@@ -162,14 +163,17 @@ class BlockKit(Kit):
 class Block:
     """The emitter: one object holds the kit, the vector allocator and the cursor."""
 
-    def __init__(self, p, inp, kit=None, plan=None, layer=LAYER, full=True, paged=None):
+    def __init__(self, p, inp, kit=None, plan=None, layer=LAYER, full=True, paged=None, compact=False):
         """`kit` and `plan` are given when several layers share one program (emit_step.py: `layer` is then the layer
         of `inp`, `full` False dumps only what the host reads: the layer's output and its K and V rows). `paged` (a
         `emit_step_batch.PagedAttention`) switches the attention to the paged pool: the program carries no step data,
-        only patch sites ."""
+        only patch sites . `compact` (a step, not paged) writes the same bits in fewer cycles: several heads share a softmax
+        call and stay in their packs until the expansion, and a total takes one trip to the SXM (`segment_total`)."""
         self.p, self.inp, self.L, self.full = p, inp, layer, full and paged is None
         self.cfg = inp.cfg
         self.paged = paged
+        self.compact = compact
+        assert not compact or not (self.full or paged)
         self.C = paged.C if paged else self.cfg.slots         # context slots
         self.bound = set()
         self.plan = plan or layout.plan_tinystories(CFG, layout.load_profile(p.name))
@@ -293,6 +297,27 @@ class Block:
                 return out
         raise ScheduleError(f"expand: no start cycle from {t_best}")
 
+    def compact_softmax(self, sc):
+        """One softmax call per pack of heads, each from the first cycle that fits. Returns the Vecs of the packs."""
+        f, out = self.f, []
+        for j, s in enumerate(k_spk.packs(f, k_spk.place_clean(f, sc, self.C, (4, 6)), self.C, (9, 10))):
+            out.append(self.earliest(lambda at: f.store(k_total.softmax(f, s, self.ready, 9 + j % 2, at=at), 6 + j % 2, hemi="E"),
+                                     f.bound(s, "reduce.max.f32", 88)))
+        return out
+
+    def compact_expand(self, packs, one_hots):
+        """`expand` of the heads in their packs, an ABC per cycle."""
+        f, p, heads = self.f, self.p, range(self.cfg.heads)
+        n = k_spk.per_vector(self.C, p.vlanes)
+        # heads h and h + 1 are read in one cycle, so neighbours have their segments on different quads
+        segments = self.shared("seg", lambda: [f.const(f"seg{k}", self.pad(np.repeat(np.eye(n, dtype=np.float32)[k], self.C)), "W",
+                                                       3 if k == n - 1 else 1 + k % 2) for k in range(n)])
+        st, probs = self.plane_state(k_expand.PLANE), [packs[h // n] for h in heads]
+        install = len(heads) * self.cfg.dk // 8 - 1 + p.timing("lw")[0]
+        t = max(k_expand.earliest(f, probs, self.cfg.dk) + k_expand.mask_lead(p), st["iw"] + 1, st["abc"] + 2 - install)
+        return self.earliest(lambda at: k_expand.expand(f, probs, one_hots, self.cfg.dk, at, (4, 5), hemi="E", spacing=1,
+                                                        segments=[segments[h % n] for h in heads]), t)
+
     def context_start(self, ps):
         """The first t0 at which `context` can multiply slot s at t0 + `slot_cycle(s)` (t0 + s on `ref`): each expanded vector is readable by then, and its
         Read meets no Write of the expansion still running (a slot, or a bank, of its slices in that cycle)."""
@@ -350,12 +375,25 @@ class Block:
 
     # -- the layer
     def layernorm(self, x, g, b_, parts, to="W", quad=1, keep=False):
+        if self.compact:
+            y = self.earliest(lambda at: k_total.layernorm(self.f, x, g, b_, self.inv_n, self.eps, self.ready, to=to, at=at),
+                              self.f.bound(x, "reduce.add.f32", 88))
+            return self.dump(y, quad, parts, hemi=to, keep=keep)
         a0, out = self.scratch()
         a1, out1 = self.scratch()
         assert a1 == a0 + 8 and out1 == out + 1
         at = self.after(x)
         y = k_layernorm.layernorm(self.f, x, g, b_, self.inv_n, self.eps, self.maps, a0, out, to=to, at=at)
         return self.dump(y, quad, parts, hemi=to, keep=keep)
+
+    def earliest(self, emit, t):
+        """`emit(at)` at the first cycle `at` from t on at which the program accepts it."""
+        for at in range(t, t + TRIALS):
+            with Trial(self.f, [self]) as tri:
+                out = emit(at)
+            if tri.ok:
+                return out
+        raise ScheduleError(f"no start cycle in {TRIALS} from {t}")
 
     def begin(self, inp, layer):
         """Switch to the layer of `inp` (a step runs the layers one after another in one program)."""
@@ -374,6 +412,8 @@ class Block:
             self.inv_n = self.f.splat("invn", 1 / self.cfg.hidden, "W", 3)
             self.eps = self.f.splat("eps", self.cfg.ln_eps, "W", 3)
             self.t = self.maps[1] + GAP
+            if self.compact:
+                self.ready = max(*self.maps, k_total.load_third_map(self.k, 62))
             self.sm_maps = self.maps
             if self.C == 128:           # the softmax of 8 superlanes: a three-round tree beside the LayerNorm's two
                 self.sm_maps = (k_rb.load_maps(self.k, 62, 3, base=SM_BASE), self.maps[1], 3, SM_BASE, k_rb.DIST_MAP)
@@ -453,7 +493,10 @@ class Block:
         if stop == "scores":
             return
         probs = []
-        if self.paged and PACKED:
+        if self.compact:
+            probs = self.compact_softmax(sc)
+            self.after(*probs)
+        elif self.paged and PACKED:
             placed = k_spk.place(f, sc, self.C, 0 if EARLY_PLACE else self.after())
             pk = k_spk.packs(f, placed, self.C, (9, 10))
             pp = []
@@ -474,7 +517,7 @@ class Block:
                 pp.append(pd)
             probs = k_spk.unpack(f, pp, self.C, self.cfg.heads, (6, 7))
             self.after(*probs)
-        for h in range(self.cfg.heads if not (self.paged and PACKED) else 0):
+        for h in range(self.cfg.heads if not (self.compact or (self.paged and PACKED)) else 0):
             a0, out = self.scratch()
             self.scratch()
             pv = k_softmax.softmax(f, sc[h], self.sm_maps, a0, out, e_quad=9 + h % 2, to="E", at=self.after(sc[h]))
@@ -485,9 +528,10 @@ class Block:
         self.mark("softmax")
         if stop == "softmax":
             return
-        one_hots = self.shared("oh", lambda: f.table("oh", k_expand.one_hot(self.C, p.vlanes), "W", 3))
+        one_hot = k_expand.packed_one_hot if self.compact else k_expand.one_hot
+        one_hots = self.shared("oh", lambda: f.table("oh", one_hot(self.C, p.vlanes), "W", 3))
         with self.paged.scope("ps") if self.paged else contextlib.nullcontext():
-            ps = self.expand(probs, one_hots)
+            ps = (self.compact_expand if self.compact else self.expand)(probs, one_hots)
         k.last = max(k.last, ps[-1].ready)
         if self.full:
             pexp = ref.expand(parts["probs"], self.cfg.dk)

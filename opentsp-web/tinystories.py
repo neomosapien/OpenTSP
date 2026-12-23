@@ -165,7 +165,7 @@ def make(w, names, source, out):
     # the head takes consecutive rows of the embedding: give it a table that holds the chosen ones
     inp = dataclasses.replace(inp, w=dataclasses.replace(w, wte=w.wte[ids]), head_lo=0)
     profile = tprofile.load(PROFILE)
-    step = emit_step.Step(profile, inp)
+    step = emit_step.Step(profile, inp, compact=True)
     step.run()
     program, case = step.k.done("step")
 
