@@ -5,6 +5,7 @@ import { Editor } from './editor.js';
 import { NONE, Recording, lowerBound } from './recording.js';
 import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
+import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
 import { TYPES, elements, width } from './values.js';
@@ -225,9 +226,9 @@ function speed(cycles, ms) {
   return `${n(Math.round(v / unit) * unit)} cycles/s`;
 }
 
-function finished({ summary: s, tables, ms }) {
+function finished({ summary: s, tables, ms }, named) {
   showResults(s);
-  showRun(s, tables);
+  showRun(s, tables, named);
   showProblems(problemsOf(s));
   const ran = `Ran ${plural(s.last_cycle === null ? 0 : s.last_cycle + 1, 'cycle')}`;
   const wrong = s.diagnostic_count;
@@ -284,13 +285,14 @@ async function run() {
   const slow = setTimeout(() => status('Running…'), 250);
   busy(true);
   showStory();
+  const named = parseStages(editors.program.value);
   const reply = await ask('run', (c, ms) => status('Running…', `cycle ${n(c)} · simulation speed: ${speed(c, ms)}`));
   clearTimeout(slow);
   if (!reply) return;
   if (!reply.summary.ok) return refused(reply.summary);
   const told = story?.sheet === editors.data.value && !reply.summary.error && story.read(reply.summary.results);
   if (!told && story) story.done = false;
-  finished(reply);
+  finished(reply, named);
   showStory();
 }
 
@@ -338,7 +340,7 @@ const n = x => x.toLocaleString('en');
 /** The parts that show the last run are dimmed while they do not belong to the text. */
 function outdated() {
   fresh = false;
-  for (const id of ['view', 'pane-results', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
   editors.program.executing(new Set());
 }
 
@@ -391,15 +393,17 @@ function forget() {
   $('values').replaceChildren();
   $('no-schedule').hidden = false;
   $('has-schedule').hidden = true;
+  showStages();
 }
 const CONTROLS = ['back', 'play', 'next', 'cycle', 'scrub', 'speed', 'values'];
 
-function showRun(summary, tables) {
+function showRun(summary, tables, named) {
   recording = new Recording(summary, tables);
+  recording.stages = named.length ? new Stages(named, recording.last, recording.exec.cycle) : null;
   picked = chip.picked = null;
   outdated();
   fresh = true;
-  for (const id of ['view', 'pane-results', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-schedule']) $(id).classList.remove('stale');
   for (const id of CONTROLS) $(id).disabled = false;
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
@@ -407,6 +411,7 @@ function showRun(summary, tables) {
   showProfile(recording.machine);
   chip.show(recording.machine, recording);
   timeline.show(recording);
+  showStages();
   $('scrub').max = $('cycle').max = recording.last;
   $('of').textContent = `of ${n(recording.last)}`;
   // a problem is shown where it happens; a run without one plays
@@ -422,10 +427,99 @@ function goto(t) {
   chip.part = 0;
   chip.draw();
   timeline.goto(cycle);
+  showStage();
   $('scrub').value = cycle;
   if (document.activeElement !== $('cycle')) $('cycle').value = cycle;
   showNow();
   showValues();
+}
+
+// ---- the stages the program names
+
+/** The stage and the group shown in the map. */
+let mapped = { stage: undefined, group: undefined };
+
+const span = s => `cycles ${n(s.from)} to ${n(s.to)}`;
+const part = s => {
+  const share = (s.to - s.from + 1) / (recording.last + 1);
+  return share < 0.001 ? 'less than 0.1%' : `${(100 * share).toFixed(1)}%`;
+};
+
+/** A row of the map: parts as wide as they are long, from cycle `from` to cycle `to`. */
+function strip(box, parts, from, to, name) {
+  const block = (s, on) => {
+    const e = el('div', { class: on ? null : 'gap', style: `flex: ${s.to - s.from + 1} 1 0` }, on ? el('span', {}, name(s)) : null);
+    if (on) e.stage = s;
+    return e;
+  };
+  const before = parts[0].from > from ? [block({ from, to: parts[0].from - 1 }, false)] : [];
+  box.replaceChildren(...before, ...parts.map(s => block(s, true)), el('i'));
+  box.range = { from, length: to - from + 1 };
+}
+
+function mark(box, now) {
+  for (const e of box.children) if (e.stage) e.classList.toggle('now', e.stage === now);
+}
+
+/** The map and the table of a new run. */
+function showStages() {
+  const stages = recording?.stages?.list.length ? recording.stages : null;
+  $('map').hidden = $('tab-stages').hidden = !stages;
+  mapped = { stage: undefined, group: undefined };
+  if (!stages) {
+    if ($('tab-stages').getAttribute('aria-selected') === 'true') select($('tab-results'));
+    return $('pane-stages').replaceChildren();
+  }
+  strip($('groups'), stages.groups, 0, recording.last, g => g.name);
+  const option = s => el('option', { value: s.index }, stageTitle(s));
+  $('stage').replaceChildren(
+    el('option', { value: '', disabled: true, hidden: true }, 'Before the first stage'),
+    ...stages.groups.map(g => (g.stages.length > 1 ? el('optgroup', { label: g.name }, ...g.stages.map(option)) : option(g.stages[0]))),
+  );
+  const rows = stages.totals();
+  const most = Math.max(...rows.map(r => r.cycles));
+  const all = recording.last + 1;
+  $('pane-stages').replaceChildren(
+    el(
+      'table',
+      { class: 'totals' },
+      el('tr', {}, ...['Stage', 'Times', 'Instructions', 'Cycles', 'Share'].map((h, k) => el('th', { class: k ? 'number' : null }, h)), el('th', { class: 'wide' })),
+      ...rows.map(r =>
+        el(
+          'tr',
+          {},
+          el('td', {}, el('button', { class: 'link', title: `cycle ${n(r.first.start)}`, onclick: () => jump(r.first.start) }, r.name)),
+          ...[r.count, r.instructions, r.cycles].map(x => el('td', { class: 'number' }, n(x))),
+          el('td', { class: 'number' }, `${((100 * r.cycles) / all).toFixed(1)}%`),
+          el('td', { class: 'wide' }, el('i', { style: `width: ${(100 * r.cycles) / most}%` })),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Where the cycle shown lies in the map. */
+function showStage() {
+  const stages = recording.stages;
+  if (!stages?.list.length) return;
+  const stage = stages.at(cycle);
+  if (stage !== mapped.stage) {
+    const group = (stage ?? stages.list[0]).parent;
+    if (group !== mapped.group) strip($('stages'), group.stages, group.from, group.to, s => s.name);
+    mapped = { stage, group };
+    mark($('groups'), stage?.parent);
+    mark($('stages'), stage);
+    $('stage').value = stage?.index ?? '';
+    $('stage-about').textContent = stage ? `${span(stage)}, ${part(stage)} of the run` : '';
+  }
+  for (const box of [$('groups'), $('stages')]) {
+    const { from, length } = box.range;
+    const at = (cycle + 0.5 - from) / length;
+    box.lastChild.hidden = at < 0 || at > 1;
+    box.lastChild.style.left = `${100 * at}%`;
+  }
+  $('stage-back').disabled = cycle <= stages.list[0].start;
+  $('stage-next').disabled = cycle >= stages.list.at(-1).start;
 }
 
 const jump = t => {
@@ -539,6 +633,8 @@ function pick(v) {
   chip.draw();
   showValues();
 }
+
+const stageTip = s => `${s.group ? stageTitle(s) : s.name}\n${span(s)}, ${part(s)} of the run`;
 
 function tip(content, e) {
   const t = $('tip');
@@ -851,6 +947,15 @@ $('values').onchange = e => {
   const id = Number(e.target.value);
   pick(e.target.value === '' ? null : [...recording.flowing(cycle), ...recording.written(cycle)].find(v => v.value === id));
 };
+$('stage').onchange = e => jump(recording.stages.list[e.target.value].start);
+$('stage-next').onclick = () => jump(recording.stages.list.find(s => s.start > cycle).start);
+$('stage-back').onclick = () => jump(recording.stages.list.findLast(s => s.start < cycle).start);
+for (const box of [$('groups'), $('stages')]) {
+  const hit = e => e.target.closest('.strip > div')?.stage;
+  box.onclick = e => hit(e) && jump(hit(e).start);
+  box.onpointermove = e => tip(hit(e) ? stageTip(hit(e)) : null, e);
+  box.onpointerleave = () => tip(null);
+}
 $('zoom-in').onclick = () => timeline.zoom(1.6);
 $('zoom-out').onclick = () => timeline.zoom(1 / 1.6);
 $('zoom-fit').onclick = () => timeline.fit();
@@ -864,7 +969,8 @@ timeline.oncycle = jump;
 timeline.onhover = (h, e) => {
   if (!h) return tip(null);
   const { exec, waits, texts, reasons, queueName } = recording;
-  if (h.kind === 'exec') tip(`${texts[exec.text[h.index]]}\n${queueName.get(exec.queue[h.index])}, cycle ${n(exec.cycle[h.index])}`, e);
+  if (h.kind === 'stage') tip(`${stageTip(h.stage)}\nSelect to zoom in`, e);
+  else if (h.kind === 'exec') tip(`${texts[exec.text[h.index]]}\n${queueName.get(exec.queue[h.index])}, cycle ${n(exec.cycle[h.index])}`, e);
   else tip(`waits (${reasons[waits.reason[h.index]]})\n${queueName.get(waits.queue[h.index])}, cycles ${n(waits.from[h.index])} to ${n(waits.to[h.index])}`, e);
 };
 chip.onhover = (h, e) => {

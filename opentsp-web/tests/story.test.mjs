@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { Recording } from '../site/js/recording.js';
+import { Stages, parseStages } from '../site/js/stages.js';
 import { Story } from '../site/js/story.js';
 import { Module, config, execute, root, site } from './harness.mjs';
 
@@ -39,6 +41,44 @@ test('every layer gives the words of the numerical reference, and the native sim
   const output = await native(r.input);
   assert(output.length > 1e6 && output.equals(r.output));
   t.diagnostic(`${r.summary.last_cycle + 1} cycles, ${output.length} bytes equal`);
+});
+
+/** The instructions of `kind` that lie outside the stages called `name`, and the number inside. */
+function strays(r, stages, kind, name) {
+  let [outside, inside] = [0, 0];
+  for (let i = 0; i < r.exec.count; i++) {
+    if (!kind.test(r.texts[r.exec.text[i]])) continue;
+    if (name.test(stages.at(r.exec.cycle[i])?.name)) inside++;
+    else outside++;
+  }
+  return [outside, inside];
+}
+
+test('the stages named in the program are those the chip is in', () => {
+  const { summary } = run(first);
+  const r = new Recording(summary, Array.from({ length: 6 }, (_, k) => m.result(k)));
+  const named = parseStages(source);
+  const stages = new Stages(named, r.last, r.exec.cycle);
+  assert.deepEqual(stages.groups.map(g => [g.name, g.stages.length]), [...Array.from({ length: host.layers }, (_, k) => [`Layer ${k + 1}`, 8]), ['Final normalization', 1], ['Output head', 1]]);
+  // instructions only one kind of stage needs: the maximum of the softmax, the tanh of the GELU, the mask, and the
+  // reciprocal root, by which the normalization and the softmax divide
+  const layers = host.layers;
+  const only = [
+    [/^reduce\.max\.f32/, /^Softmax$/, 16 * layers],
+    [/^tanh\.f32/, /^Feed-forward$/, 2 * layers],
+    [/^rsqrt\.f32/, /ormali|^Softmax$/, 2 * layers + 1 + 16 * layers],
+    [/^mask\.f16/, /^Attention scores$/, 16 * layers],
+  ];
+  for (const [kind, name, count] of only) assert.deepEqual(strays(r, stages, kind, name), [0, count], String(kind));
+  // where each layer stores its output: the last word is written in its last stage
+  host.outputs.slice(0, layers).forEach((at, l) => {
+    const [slice, addr] = at[0];
+    const k = r.memory.slice.findIndex((s, i) => s === slice && r.memory.addr[i] === addr);
+    assert.equal(stages.at(r.memory.time[k] - 1).parent.name, `Layer ${l + 1}`);
+  });
+  // stages that are off by one softmax are noticed
+  const shifted = new Stages(named.map(s => ({ ...s, from: s.from + 520 })), r.last, r.exec.cycle);
+  assert.notEqual(strays(r, shifted, only[0][0], only[0][1])[0], 0);
 });
 
 // twelve tokens fill cache slots in two rows of the key memory

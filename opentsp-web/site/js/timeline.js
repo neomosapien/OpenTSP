@@ -3,7 +3,9 @@ import { lowerBound } from './recording.js';
 import { cross, palette, surface } from './util.js';
 
 const ROW = 18;
-const HEAD = 24;
+/** The ruler, and under it the band of the stages when the program names some. */
+const RULER = 24;
+const BAND = 20;
 const LABEL = 92;
 /** The tallest view; more queues scroll. */
 const TALL = 300;
@@ -18,6 +20,7 @@ export class Timeline {
   #from = 0;
   #scale = 1; // pixels per cycle
   #fitted = true;
+  #head = RULER;
 
   /** `rows` holds the canvas and is as tall as all queues; `box` scrolls it, and the canvas stays in view. */
   constructor(box, canvas, rows) {
@@ -51,6 +54,8 @@ export class Timeline {
     const set = e => this.oncycle(Math.round(Math.max(0, Math.min(this.recording?.last ?? 0, this.#at(e) - 0.5))));
     canvas.addEventListener('pointerdown', e => {
       if (!this.recording || e.button || e.offsetX < LABEL) return;
+      const h = this.#hit(e);
+      if (h?.kind === 'stage') return this.focus(h.stage);
       drag = true;
       canvas.setPointerCapture(e.pointerId);
       set(e);
@@ -70,9 +75,14 @@ export class Timeline {
   #hit(e) {
     const rec = this.recording;
     if (!rec) return null;
-    const y = e.clientY - this.canvas.getBoundingClientRect().top - HEAD + this.box.scrollTop;
-    const queue = rec.queues[Math.floor(y / ROW)];
-    if (queue === undefined || y < 0) return null;
+    if (e.clientX - this.canvas.getBoundingClientRect().left < LABEL) return null;
+    const y = e.clientY - this.canvas.getBoundingClientRect().top - this.#head;
+    if (y < 0) {
+      const stage = y >= -BAND ? rec.stages?.at(Math.floor(this.#at(e))) : null;
+      return stage ? { kind: 'stage', stage: this.#shown(stage.parent) ? stage : { ...stage.parent, group: stage.parent.name } } : null;
+    }
+    const queue = rec.queues[Math.floor((y + this.box.scrollTop) / ROW)];
+    if (queue === undefined) return null;
     const t = this.#at(e);
     const slack = 3 / this.#scale;
     const list = rec.queueExec.get(queue) ?? [];
@@ -102,6 +112,20 @@ export class Timeline {
     this.draw();
   }
 
+  /** Whether the stages of a group are wide enough to be drawn one by one. */
+  #shown(group) {
+    return ((group.to - group.from + 1) * this.#scale) / group.stages.length > 36;
+  }
+
+  /** Fill the view with a stage or a group, and go to its first instruction. */
+  focus({ from, to, start }) {
+    const whole = this.#room / ((this.recording?.last ?? 0) + 1);
+    this.#scale = Math.max(Math.min(whole, 24), Math.min(40, this.#room / (to - from + 1)));
+    this.#fitted = this.#scale <= whole;
+    this.#move(from);
+    this.oncycle(start);
+  }
+
   zoom(factor, about = this.cycle) {
     const whole = this.#room / ((this.recording?.last ?? 0) + 1);
     const scale = Math.max(Math.min(whole, 24), Math.min(40, this.#scale * factor));
@@ -113,7 +137,8 @@ export class Timeline {
 
   show(recording) {
     this.recording = recording;
-    const all = HEAD + recording.queues.length * ROW + 4;
+    this.#head = RULER + (recording.stages?.list.length ? BAND : 0);
+    const all = this.#head + recording.queues.length * ROW + 4;
     this.rows.style.height = `${all}px`;
     this.box.style.height = this.canvas.style.height = `${Math.min(all, TALL)}px`;
     this.box.scrollTop = 0;
@@ -126,6 +151,32 @@ export class Timeline {
     const span = this.#room / this.#scale;
     if (t < this.#from || t + 1 > this.#from + span) this.#move(t - span / 3);
     else this.draw();
+  }
+
+  /** The names of the stages in view, or of their groups where the stages are too narrow. */
+  #band(g, c, font, x, end) {
+    g.font = `12px ${font}`;
+    const parts = this.recording.stages.groups.flatMap(p => (this.#shown(p) ? p.stages.map(s => ({ ...s, words: s.name })) : [{ ...p, words: p.name }]));
+    const now = this.cycle;
+    for (const s of parts) {
+      if (s.to < this.#from || s.from > end) continue;
+      const on = s.from <= now && now <= s.to;
+      const left = x(s.from);
+      const wide = Math.max(1, x(s.to + 1) - left - 2);
+      g.fillStyle = on ? c.ink : c.line;
+      g.fillRect(left, RULER, wide, BAND - 4);
+      // the name stays in view while its stage is
+      const at = Math.max(left, LABEL) + 5;
+      const room = left + wide - at - 3;
+      if (room < 28) continue;
+      g.save();
+      g.beginPath();
+      g.rect(at, RULER, room, BAND);
+      g.clip();
+      g.fillStyle = on ? c.paper : c.ink;
+      g.fillText(s.words, at, RULER + 12);
+      g.restore();
+    }
   }
 
   draw() {
@@ -152,22 +203,23 @@ export class Timeline {
     g.textAlign = 'left';
     for (let t = Math.ceil(this.#from / every) * every; t <= end; t += every) {
       g.fillStyle = c.line;
-      g.fillRect(Math.round(x(t)), HEAD - 5, 1, h);
+      g.fillRect(Math.round(x(t)), RULER - 5, 1, h);
       g.fillStyle = c.soft;
       g.fillText(t.toLocaleString('en'), x(t) + 3, 13);
     }
+    if (rec.stages) this.#band(g, c, font, x, end);
     g.restore();
 
     for (let k = first; k < rec.queues.length; k++) {
-      const y = HEAD + k * ROW - this.box.scrollTop;
+      const y = this.#head + k * ROW - this.box.scrollTop;
       if (y > h) break;
-      if (y < HEAD - ROW + 1) continue;
+      if (y < this.#head - ROW + 1) continue;
       const q = rec.queues[k];
       g.fillStyle = c.line;
       g.fillRect(0, y + ROW - 1, w, 1);
       g.save();
       g.beginPath();
-      g.rect(LABEL, HEAD, w - LABEL, h);
+      g.rect(LABEL, this.#head, w - LABEL, h);
       g.clip();
       g.fillStyle = c.wait;
       const waits = rec.queueWaits.get(q) ?? [];
@@ -206,7 +258,7 @@ export class Timeline {
       g.fillStyle = c.ink;
       g.font = `12px ${font}`;
       g.textAlign = 'left';
-      g.fillText(rec.queueName.get(q) ?? String(q), 6, y + 13, LABEL - 10);
+      if (y >= this.#head - 6) g.fillText(rec.queueName.get(q) ?? String(q), 6, y + 13, LABEL - 10);
     }
 
     const at = x(this.cycle);

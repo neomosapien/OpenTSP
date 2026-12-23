@@ -122,6 +122,32 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(340p
 #of { color: var(--soft); font-variant-numeric: tabular-nums; }
 #scrub { flex: 1 1 140px; min-height: 34px; accent-color: var(--ink); }
 #chip { display: block; width: 100%; height: clamp(310px, 40vh, 420px); border-block: 1px solid var(--ink); touch-action: pan-y; }
+#map { padding: 8px 0 10px; border-top: 1px solid var(--ink); }
+.stagebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.stagebar button { min-width: 38px; padding: 4px 9px; }
+.stagebar label { flex: 0 1 300px; min-width: 0; }
+.stagebar select { width: 100%; font-weight: 700; }
+.strip { position: relative; display: flex; gap: 2px; height: 24px; font-size: 12px; }
+.strip + .strip { margin-top: 4px; }
+.strip > div { container-type: inline-size; min-width: 2px; background: var(--line); cursor: pointer; }
+.strip > div:hover { background: var(--faint); }
+.strip > .gap { background: none; cursor: default; }
+.strip > .now { background: var(--ink); color: var(--paper); }
+.strip span { display: block; padding: 0 6px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 50px) { .strip span { display: none; } }
+.strip > i { position: absolute; inset-block: -3px; width: 2px; margin-inline-start: -1px; background: var(--signal); pointer-events: none; }
+.totals { border-collapse: collapse; width: 100%; }
+.totals th { text-align: start; font-size: 13px; color: var(--soft); }
+.totals th, .totals td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.totals .number { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.totals i { display: block; min-width: 1px; height: 10px; background: var(--ink); border-radius: 0 4px 4px 0; }
+.totals .wide { width: 34%; }
+@media (max-width: 560px) {
+  .stagebar label { flex: 1 1 0; }
+  .totals .wide { display: none; }
+  .totals th, .totals td { padding-inline-end: 9px; }
+  .totals th:last-child, .totals .number:nth-last-child(2) { padding-inline-end: 0; }
+}
 .profile { border-top: 1px solid var(--ink); font-size: 13px; }
 .profile summary { padding: 7px 0; cursor: pointer; }
 .profile summary span + span::before { content: " · "; color: var(--soft); }

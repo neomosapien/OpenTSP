@@ -4,6 +4,7 @@ import test from 'node:test';
 import { highlight, LANGUAGES } from '../site/js/editor.js';
 import { columns, flowing, lowerBound } from '../site/js/recording.js';
 import { pack, unpack } from '../site/js/share.js';
+import { Stages, parseStages } from '../site/js/stages.js';
 import { tick } from '../site/js/timeline.js';
 import { elements } from '../site/js/values.js';
 
@@ -42,6 +43,37 @@ test('lanes read as the types of the data sheet', () => {
   assert.deepEqual(elements('f16', planes(0, 0xfc)), ['-Infinity']);
   assert.deepEqual(elements('f32', planes(0, 0, 0, 0x80)), ['-0']);
   assert.equal(elements('i16', [Uint8Array.of(1), null]), null);
+});
+
+test('stages begin at the cycle their comment gives and last until the next', () => {
+  const source = `; stage @cycle=20: Output${'  '}
+; stage @cycle=5: replaced by the later name
+bundle @cycle=5 { ; stage @cycle=6: not a line of its own
+}
+; stage @cycle=5: Layer 1 / Softmax
+  ;stage @cycle=10:Layer 1 / Up / down
+; stage @cycle=30: Output
+; stage @cycle=99: after the end
+; stage: without a cycle
+; stage @cycle=7:
+; the stage @cycle=8: is a comment`;
+  const named = parseStages(source);
+  assert.deepEqual(named.map(s => [s.from, s.group, s.name]), [
+    [5, 'Layer 1', 'Softmax'],
+    [10, 'Layer 1', 'Up / down'],
+    [20, 'Output', 'Output'],
+    [30, 'Output', 'Output'],
+    [99, 'after the end', 'after the end'],
+  ]);
+  const stages = new Stages(named, 40, [4, 6, 9, 9, 10, 25, 40]);
+  assert.deepEqual(stages.list.map(s => [s.from, s.to]), [[5, 9], [10, 19], [20, 29], [30, 40]]);
+  // a jump goes to the first instruction
+  assert.deepEqual(stages.list.map(s => s.start), [6, 10, 25, 40]);
+  assert.equal(new Stages(named, 40, []).list[1].start, 10);
+  assert.deepEqual(stages.groups.map(g => [g.name, g.from, g.to, g.stages.length]), [['Layer 1', 5, 19, 2], ['Output', 20, 29, 1], ['Output', 30, 40, 1]]);
+  assert.deepEqual([4, 5, 9, 10, 40].map(t => stages.at(t)?.name), [undefined, 'Softmax', 'Softmax', 'Up / down', 'Output']);
+  assert.deepEqual(stages.totals().map(r => [r.name, r.count, r.cycles, r.instructions]), [['Softmax', 1, 5, 3], ['Up / down', 1, 10, 1], ['Output', 2, 21, 2]]);
+  assert.deepEqual(parseStages('bundle @cycle=1 {\n}'), []);
 });
 
 test('a project survives its link', async () => {

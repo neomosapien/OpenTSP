@@ -191,6 +191,65 @@ test('a large weight package stays a file beside the sheet', async t => {
   await says(page, 'A result is not the expected one');
 });
 
+test('the stages a program names are a map of its run', async t => {
+  const page = await open(t);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  assert.equal(await page.isVisible('#map'), false);
+  assert.equal(await page.isVisible('#tab-stages'), false);
+  const plain = await page.inputValue('#source');
+  // the example reads, adds and stores
+  const bundles = [...plain.matchAll(/^bundle @cycle=(\d+)/gm)].map(m => Number(m[1]));
+  const names = ['Work / Read', 'Work / Add', 'Store'];
+  const starts = [bundles[0], bundles.at(-2), bundles.at(-1)];
+  // the add is dispatched at 7 and executes at 9, when its operands arrive: that is where a jump goes
+  assert.deepEqual(starts, [0, 7, 15]);
+  const add = 9;
+  const named = names.map((name, k) => `; stage @cycle=${starts[k]}: ${name}\n`).join('') + plain;
+  await page.setInputFiles('#files', [
+    { name: 'staged.ots', mimeType: '', buffer: Buffer.from(named) },
+    { name: 'staged.txt', mimeType: '', buffer: Buffer.from(await page.inputValue('#sheet')) },
+  ]);
+  await page.waitForFunction(() => document.getElementById('source').value.includes('; stage @'));
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.click('#play');
+  const at = async () => [Number(await page.inputValue('#cycle')), await page.$eval('#stage', s => s.selectedOptions[0].textContent)];
+  await page.selectOption('#stage', '1');
+  assert.deepEqual(await at(), [add, 'Work / Add']);
+  assert.equal(await page.textContent('#stages .now'), 'Add');
+  await page.click('#stage-next');
+  assert.deepEqual(await at(), [starts[2], 'Store']);
+  assert.equal(await page.isDisabled('#stage-next'), true);
+  assert.match(await page.textContent('#stage-about'), new RegExp(`^cycles ${starts[2]} to 16, `));
+  // back to the start of the stage, then to the one before
+  await page.click('#next');
+  await page.click('#stage-back');
+  assert.deepEqual(await at(), [starts[2], 'Store']);
+  await page.click('#stage-back');
+  await page.click('#stage-back');
+  assert.deepEqual(await at(), [starts[0], 'Work / Read']);
+  await page.click('#groups > div:not(.gap) >> nth=1');
+  assert.deepEqual(await at(), [starts[2], 'Store']);
+  // the table: the shares are those of the whole run
+  await page.click('#tab-stages');
+  const cells = await page.$$eval('#pane-stages tr', rows => rows.slice(1).map(r => [...r.cells].slice(0, 5).map(c => c.textContent)));
+  assert.deepEqual(cells.map(c => [c[0], c[3]]), [['Read', String(starts[1] - starts[0])], ['Add', String(starts[2] - starts[1])], ['Store', String(17 - starts[2])]]);
+  assert.equal(cells[2][4], `${((100 * (17 - starts[2])) / 17).toFixed(1)}%`);
+  await page.click('#pane-stages .link >> nth=1');
+  assert.deepEqual(await at(), [add, 'Work / Add']);
+  // the band of the schedule zooms to a stage
+  await page.click('#tab-schedule');
+  const box = await page.locator('#schedule').boundingBox();
+  await page.mouse.click(box.x + box.width - 14, box.y + 32);
+  assert.deepEqual(await at(), [starts[2], 'Store']);
+  // without the comments there is no map
+  await page.fill('#source', plain);
+  await page.click('#run');
+  await page.waitForSelector('#map', { state: 'hidden' });
+  assert.equal(await page.isVisible('#tab-stages'), false);
+});
+
 test('an edited program gives another result, and the keyboard runs it', async t => {
   const page = await open(t);
   await page.click('#run');

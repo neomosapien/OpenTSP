@@ -80,6 +80,16 @@
           <option value="100">100 cycles/s</option>
         </select></label>
       </div>
+      <div id="map" hidden>
+        <div class="stagebar">
+          <button id="stage-back" aria-label="Back to the start of the stage, or to the stage before" title="Stage back">⏮</button>
+          <label><span class="hidden">Stage</span><select id="stage"></select></label>
+          <button id="stage-next" aria-label="Next stage" title="Next stage">⏭</button>
+          <span id="stage-about" class="quiet"></span>
+        </div>
+        <div id="groups" class="strip" aria-hidden="true"></div>
+        <div id="stages" class="strip" aria-hidden="true"></div>
+      </div>
       <details id="profile" class="profile"><summary></summary><table></table></details>
       <canvas id="chip" role="img" aria-label="Floorplan of the chip with the values on its streams. The lists below it say the same in words."></canvas>
       <p class="legend">Each cell is an instruction queue: <i class="k-exec"></i> executes, <i class="k-wait"></i> waits, <i class="k-wrong">×</i> reports a problem. Each line below is a stream, and a value on it moves one register per cycle; a grey band marks where a unit at work meets the streams. Select a cell or a value.</p>
@@ -95,10 +105,12 @@
       <div class="tabs" role="tablist" aria-label="Run">
         <button role="tab" id="tab-results" aria-controls="pane-results" aria-selected="true">Results</button>
         <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="false" tabindex="-1">Problems</button>
+        <button role="tab" id="tab-stages" aria-controls="pane-stages" aria-selected="false" tabindex="-1" hidden>Stages</button>
         <button role="tab" id="tab-schedule" aria-controls="pane-schedule" aria-selected="false" tabindex="-1">Schedule</button>
       </div>
       <div class="panel" role="tabpanel" id="pane-results" aria-labelledby="tab-results"></div>
       <div class="panel" role="tabpanel" id="pane-problems" aria-labelledby="tab-problems" hidden><ul id="problem-list"></ul></div>
+      <div class="panel" role="tabpanel" id="pane-stages" aria-labelledby="tab-stages" hidden></div>
       <div class="panel" role="tabpanel" id="pane-schedule" aria-labelledby="tab-schedule" hidden>
         <p class="quiet" id="no-schedule">Run the program to see its schedule.</p>
         <div id="has-schedule" hidden>
