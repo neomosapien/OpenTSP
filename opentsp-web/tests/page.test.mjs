@@ -131,8 +131,7 @@ test('the model writes a story, word by word and by itself', { skip: !existsSync
   const chosen = count => page.waitForFunction(c => document.querySelectorAll('#choices li').length === 5 && window.told >= c, count);
   await page.selectOption('#example', 'tinystories');
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; A GPT-2'));
-  assert.equal(await page.textContent('#tale'), prompt);
-  assert.equal(await page.isDisabled('#word'), true);
+  assert((await page.textContent('#tale')).startsWith(prompt));
   await page.evaluate(() => {
     window.told = 0;
     let before = '';
@@ -142,16 +141,36 @@ test('the model writes a story, word by word and by itself', { skip: !existsSync
       before = now;
     }).observe(document.getElementById('tale'), { childList: true });
   });
-  await page.click('#run');
-  await says(page, 'Every result is as expected');
+  // it writes without being asked to, and the chip shows each run
+  await chosen(3);
+  assert.equal(await page.textContent('#run'), 'Stop');
+  assert.equal(await page.textContent('#tell'), 'Stop writing');
+  assert.equal(await page.isDisabled('#word'), true);
+  await shot(page, '8-writing');
+  const ready = () => page.waitForFunction(() => !document.getElementById('word').disabled);
+  const tale = () => page.textContent('#tale');
+  await page.click('#tell');
+  await ready();
+  const some = await tale();
+  assert(some.length > prompt.length && some.startsWith(prompt));
+  // one word, then on by itself with Run, and Stop holds it at once
   await page.click('#word');
-  await chosen(2);
-  const two = await page.textContent('#tale');
+  await page.waitForFunction(s => document.getElementById('tale').textContent !== s, some);
+  await ready();
+  assert((await tale()).startsWith(some));
+  const told = await page.evaluate(() => window.told);
+  await page.click('#run');
+  await chosen(told + 2);
+  await page.click('#run');
+  await says(page, 'Stopped');
+  const held = await tale();
+  await page.waitForTimeout(1500);
+  assert.equal(await tale(), held);
+  await page.click('#run');
+  await page.waitForFunction(s => document.getElementById('tale').textContent.length > s.length, held);
+  assert((await tale()).startsWith(held));
   await page.click('#tell');
-  await chosen(4);
-  await page.click('#tell');
-  await page.waitForFunction(() => !document.getElementById('word').disabled);
-  assert((await page.textContent('#tale')).startsWith(two));
+  await ready();
   assert.match(await page.textContent('#attached'), /^tinystories\.safetensors, 9\.\d MB/);
   // no edits are lost by leaving, and the sheet the page wrote is no example any more
   await page.click('#share');
@@ -354,8 +373,9 @@ test('every example runs, and the simulator is not surprised by any', async t =>
     const before = await page.inputValue('#source');
     await page.selectOption('#example', id);
     // the page is ready again once the example is loaded, or names its mistake (the one before may have named its own)
-    if (id !== listed[0].id) await page.waitForFunction(s => document.getElementById('source').value !== s && /^(Ready|The)/.test(document.getElementById('status').textContent), before);
-    await page.click('#run');
+    // the story begins by itself, so it is there when it ran
+    if (id !== listed[0].id) await page.waitForFunction(s => document.getElementById('source').value !== s && /^(Ready|The|Ran 16,)/.test(document.getElementById('status').textContent), before);
+    if (id !== 'tinystories') await page.click('#run');
     await page.waitForFunction(() => /^(Ran|The)/.test(document.getElementById('status').textContent));
     assert.match(await page.textContent('#status'), special[id] ?? (lesson ? unsolved : /^Ran [\d,]+ cycles\. Every result is as expected/), id);
   }
@@ -393,8 +413,8 @@ const scrub = (page, t) =>
 const spot = async (page, row, stream, r) => {
   await page.locator('#chip').scrollIntoViewIfNeeded();
   const b = await page.locator('#chip').boundingBox();
-  const lane = (b.height - 152) / 64;
-  return [b.x + 30 + (r + 0.5) * ((b.width - 36) / 45), b.y + 126 + row * (32 * lane + 22) + (stream + 0.5) * lane];
+  const lane = (b.height - 182) / 64;
+  return [b.x + 34 + (r + 0.5) * ((b.width - 50) / 45), b.y + 136 + row * (32 * lane + 24) + (stream + 0.5) * lane];
 };
 
 test('the cycles of a run: buttons, slider, number and play', async t => {
@@ -455,7 +475,8 @@ test('a value is where the program says it is, and shows its lanes', async t => 
     assert((await page.textContent('#tip')).startsWith(words), await page.textContent('#tip'));
   }
   await page.mouse.move(...(await spot(page, 0, 0, 24)));
-  assert.equal(await page.isVisible('#tip'), false);
+  // no value there: the tip is about the unit
+  assert.match(await page.textContent('#tip'), /^MEM E\nMemory/);
   await page.mouse.click(...(await spot(page, 0, 0, 21)));
   assert.match(await page.textContent('#vector'), /^E:0 as .*written in cycle 5, now 4 registers on/);
   await shot(page, '8-value');
@@ -632,6 +653,47 @@ test('weights fill the names of the program, and files can be dropped', async t 
   assert.equal(await page.isVisible('#drop'), false);
   const sheet = (await page.inputValue('#sheet')).split('\n');
   for (const name of names) assert.equal(sheet.filter(l => l.startsWith(`${name} =`)).length, 1, name);
+});
+
+test('the page says that the simulator runs in it, and counts what it did', async t => {
+  const page = await open(t);
+  assert.match(await page.textContent('#engine summary'), /Running in this tab: the Rust instruction-set simulator, compiled to WebAssembly/);
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  assert.match(await page.textContent('#odometer'), /^17 cycles so far$/);
+  await page.click('#run');
+  await page.waitForFunction(() => document.getElementById('odometer').textContent === '34 cycles so far');
+  await page.click('#engine summary');
+  const size = statSync(join(site, 'tsp_iss_web.wasm')).size / 1e6;
+  assert.equal(await page.textContent('#module'), `a ${size.toFixed(1)} MB simulator`);
+  assert.equal(await page.textContent('#runs'), '2');
+});
+
+test('the die is drawn, and a unit lights up where it works', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.waitForFunction(() => !document.getElementById('view').hidden);
+  /** The mean light of a part of the canvas, given in parts of its width and height. */
+  const light = (x, y, w, h) =>
+    page.$eval(
+      '#chip',
+      (c, [x, y, w, h]) => {
+        const d = c.getContext('2d').getImageData(x * c.width, y * c.height, w * c.width, h * c.height).data;
+        return d.reduce((sum, v, k) => sum + (k % 4 < 3 ? v : 0), 0) / (d.length * 0.75);
+      },
+      [x, y, w, h],
+    );
+  const vector = () => light(0.455, 0.62, 0.05, 0.06);
+  assert((await light(0.25, 0.4, 0.1, 0.1)) > 25, 'the memory is not drawn');
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  const [still, first] = [await vector(), await page.inputValue('#cycle')];
+  assert.equal(first, '0');
+  await scrub(page, 9);
+  assert((await vector()) > 1.3 * still, 'the vector unit does not light up when it adds');
+  // pointing at a unit says what it is
+  const box = await page.locator('#chip').boundingBox();
+  await page.mouse.move(box.x + 0.25 * box.width, box.y + 0.9 * box.height);
+  await page.waitForFunction(() => /^MEM W\nMemory/.test(document.getElementById('tip').textContent));
 });
 
 test('a lesson checks the program, helps, and keeps what was made of it', async t => {

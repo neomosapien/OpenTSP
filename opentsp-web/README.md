@@ -1,6 +1,6 @@
 # OpenTSP playground
 
-The playground runs OpenTSP programs in a browser tab. The page assembles `.ots` text and executes it on the Rust [instruction-set simulator](../opentsp-iss/README.md), compiled to WebAssembly. It then lists the results and the problems, each at its source line, and shows any cycle of the run on a floorplan of the chip. The site is a directory of static files. Programs and data stay in the browser: there is no server part, and the page stores nothing.
+The playground runs OpenTSP programs in a browser tab. The page assembles `.ots` text and executes it on the Rust [instruction-set simulator](../opentsp-iss/README.md), compiled to WebAssembly: every cycle is worked out on the reader's own machine, and the bar at the top of the page says so and counts the cycles. It then lists the results and the problems, each at its source line, and shows any cycle of the run on a floorplan of the chip. The site is a directory of static files. Programs and data stay in the browser: there is no server part, and the page stores nothing.
 
 ## Build and serve
 
@@ -20,7 +20,7 @@ To host the site, run `python3 opentsp-web/build.py --out DIR` and copy `DIR` to
 - The menu loads an example. **Run**, or Ctrl+Enter, runs the program; **Stop** ends a long run.
 - **Program** holds the [assembly source](../opentsp-arch-spec/docs/assembly.md) for the profile `ref` or `mini`. Mistakes are marked while you type, run-time diagnostics after a run.
 - **Data** holds the data sheet described below.
-- The floorplan shows one cycle. A cell is an instruction queue and a line is a stream; a value is drawn in the stream register that holds it at the start of the cycle, and one written in the cycle as an outline. Select a cell for the next instruction of its queue, or a value for its lanes.
+- The floorplan shows one cycle on a picture of the die. The picture is drawn by `site/js/die.js` in the style of a die shot from the machine profile: units, memory slices, matrix planes and superlanes are at their places along the streams, and the wiring inside them is texture. It is an illustration, not a photo or a layout of a chip. A cell at the top is an instruction queue; below, the streams cross the chip, and a unit lights up where it works. While a run plays fast, the light is the share of the cycles in which the unit worked. A value is drawn in the stream register that holds it at the start of the cycle, and one written in the cycle as an outline. Select a cell for the next instruction of its queue, or a value for its lanes.
 - The line above the floorplan names the machine profile of the program and its sizes. Open it for the units, the memory and the latencies.
 - After a run the page shows the simulation speed: the cycles divided by the time of the simulation alone, without assembling and drawing. A run of less than a millisecond is too short to time. The first run in a tab is slower than the next ones.
 - The cycle is set with the slider, its number, the step buttons or **Play**, or by selecting a line number of the program, a cycle of a problem or a place in the schedule.
@@ -54,7 +54,7 @@ The types are `hex`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `f16` and `f32`. A 
 
 ## Whole-model example
 
-The menu can hold a complete language model: a GPT-2 with 8 layers and 3 million parameters, trained on short stories. One run of the program is one decode step on one chip, about 16,000 cycles: all layers, the final normalization and the output head. **Next word** runs the model for the token it chose last, and **Write on** goes on until the cache of 64 tokens is full. Between two runs the page does the work of a host: it takes the likeliest token, adds its embedding to that of the position, and files the new keys and values into the cache. It writes all of that into the data sheet.
+The menu can hold a complete language model: a GPT-2 with 8 layers and 3 million parameters, trained on short stories. One run of the program is one decode step on one chip, about 16,000 cycles: all layers, the final normalization and the output head. The model writes as soon as the example is chosen, until the cache of 64 tokens is full or the story ends. **Stop writing** holds it, **Next word** runs the model once more, and **Write on** or **Run** lets it go on. Between two runs the page does the work of a host: it takes the likeliest token, adds its embedding to that of the position, and files the new keys and values into the cache. It writes all of that into the data sheet.
 
 The weights are not in this repository. Download `pytorch_model.bin` and `vocab.json` of [calum/tinystories-gpt2-3M](https://huggingface.co/calum/tinystories-gpt2-3M) into a directory, then:
 
@@ -93,4 +93,4 @@ OPENTSP_TINYSTORIES=DIRECTORY just web-story-test
 
 ## Implementation
 
-`crates/tsp-iss-web` is the simulator as one in-memory call with a C interface. `site` is the page, written as plain JavaScript modules. `examples` lists the programs of the example menu and holds the lessons. `build.py` puts them together, and `tinystories.py` makes the whole-model example. Objects are compressed by a Rust implementation of Zstandard, because WebAssembly has no libzstd to link: a saved object holds the same sections as one of `ots-asm`, in other bytes.
+`crates/tsp-iss-web` is the simulator as one in-memory call with a C interface. `site` is the page, written as plain JavaScript modules. `site/fonts` holds Geist and Geist Mono under the [SIL Open Font License](site/fonts/OFL.txt). `examples` lists the programs of the example menu and holds the lessons. `build.py` puts them together, and `tinystories.py` makes the whole-model example. Objects are compressed by a Rust implementation of Zstandard, because WebAssembly has no libzstd to link: a saved object holds the same sections as one of `ots-asm`, in other bytes.

@@ -70,6 +70,10 @@ let weights = null;
 /** The story of the whole-model example, or null, and whether it goes on by itself. */
 let story = null;
 let telling = false;
+/** How long the last word of the story took, in milliseconds: the chip shows its run in that time. */
+let pace = 1000;
+/** What the simulator did in this tab. */
+const done = { cycles: 0, runs: 0, fastest: 0 };
 /** The guided lessons, once their list is here. */
 let lessons = null;
 /** The example shown, as {id, source, data, weights}, or null. */
@@ -92,7 +96,7 @@ const READY = ['Ready to run', 'Press Run, or Ctrl+Enter. The simulator works in
 
 function busy(on) {
   running = on;
-  $('run').textContent = on ? 'Stop' : 'Run';
+  $('run').textContent = on || telling ? 'Stop' : 'Run';
   for (const b of document.querySelectorAll('[data-save]')) b.disabled = on;
 }
 
@@ -285,19 +289,35 @@ async function run() {
     outdated();
   }
   $('notice').hidden = true;
-  const slow = setTimeout(() => status('Running…'), 250);
+  // between two words of the story the line about the last run stays
+  const quiet = telling && recording;
+  const slow = quiet ? 0 : setTimeout(() => status('Running…'), 250);
   busy(true);
   showStory();
   const named = parseStages(editors.program.value);
-  const reply = await ask('run', (c, ms) => status('Running…', `cycle ${n(c)} · simulation speed: ${speed(c, ms)}`));
+  const reply = await ask('run', (c, ms) => quiet || status('Running…', `cycle ${n(c)} · simulation speed: ${speed(c, ms)}`));
   clearTimeout(slow);
   if (!reply) return;
   if (!reply.summary.ok) return refused(reply.summary);
   const told = story?.sheet === editors.data.value && !reply.summary.error && story.read(reply.summary.results);
   if (!told && story) story.done = false;
+  count(reply);
   finished(reply, named);
   showStory();
   if (lessons.current) return assess(reply.summary);
+}
+
+/** Add a run to what this tab has simulated. */
+function count({ summary, ms }) {
+  const cycles = (summary.last_cycle ?? -1) + 1;
+  done.cycles += cycles;
+  done.runs++;
+  // a run of less than a millisecond is too short to time
+  if (ms >= 1) done.fastest = Math.max(done.fastest, cycles / ms);
+  $('total').textContent = plural(done.cycles, 'cycle');
+  $('runs').textContent = n(done.runs);
+  if (done.fastest) $('fastest').textContent = speed(done.fastest * 1000, 1000);
+  $('odometer').textContent = `${plural(done.cycles, 'cycle')} so far`;
 }
 
 /** Run the program of a lesson on the numbers that decide. */
@@ -329,6 +349,7 @@ async function check() {
 
 function changed() {
   telling = false;
+  if (story) story.done = false; // the last run belongs to the older text
   edition++; // an answer on its way is about the older text
   if (running) {
     sim.stop();
@@ -544,8 +565,9 @@ function pause() {
   playing = 0;
   $('play').textContent = 'Play';
   if (was) showValues();
-  if (chip.part) {
+  if (chip.part || chip.heat) {
     chip.part = 0;
+    chip.heat = null;
     chip.draw();
   }
 }
@@ -558,14 +580,17 @@ function play() {
   let then = performance.now();
   $('play').textContent = 'Pause';
   const step = time => {
-    const speed = Number($('speed').value) || Math.max(1, recording.last / 8);
+    const speed = telling ? (1000 * recording.last) / pace : Number($('speed').value) || Math.max(1, recording.last / 8);
     // a tab that was in the background does not leap
     at += Math.min(0.25, Math.max(0, time - then) / 1000) * speed;
     then = time;
     if (at >= recording.last) return jump(recording.last);
     playing = requestAnimationFrame(step);
     const whole = Math.floor(at);
-    if (whole !== cycle) goto(whole);
+    if (whole !== cycle) {
+      if (speed > 60) chip.warm(cycle + 1, whole);
+      goto(whole);
+    }
     if (still || speed > 60) return;
     chip.part = at - whole;
     chip.draw();
@@ -756,6 +781,8 @@ async function loadExample(id) {
   const draft = x.lesson && lessons.drafts.get(id);
   if (draft && draft !== source) rewrite(draft);
   $('example').value = id;
+  // the model writes as soon as it is here
+  if (project.story) queueMicrotask(act(tell));
 }
 
 /** Put another version of the program into the editor, as if it were typed. */
@@ -889,8 +916,9 @@ function showStory() {
   );
   const over = ended || full;
   $('word').disabled = running || telling || !told || over;
-  $('tell').disabled = !telling && (running || !told || over);
-  $('tell').textContent = telling ? 'Stop writing' : 'Write on';
+  $('run').textContent = running || telling ? 'Stop' : 'Run';
+  $('tell').disabled = !telling && (running || !own);
+  $('tell').textContent = telling ? 'Stop writing' : over && told ? 'Write it again' : 'Write on';
   const each = `Each run reads one token and scores ${n(story.candidates)} of the ${n(story.vocabulary)} tokens for the next. Then the page does the work of a host: it takes the likeliest one and files its keys and values into the cache, as lines of the data sheet.`;
   $('credit').textContent = story.source ? `The weights are those of ${story.source}, for research use only.` : 'The weights are synthetic: they have the right shapes and no meaning.';
   $('host').textContent =
@@ -902,7 +930,7 @@ function showStory() {
           ? 'The cache of this program is full: it holds 64 tokens.'
           : told || telling || running
             ? each
-            : `Run the program: all ${story.layers} layers of the model read the last token and score the next one.`;
+            : `Press Run and the model writes on by itself: for every token, all ${story.layers} layers read the last one and score the next.`;
 }
 
 /** Run the model for the token chosen last. */
@@ -914,15 +942,23 @@ function nextWord() {
   return run();
 }
 
+/** Write word after word until the story ends, or stop doing so. */
 async function tell() {
   if (telling) {
     telling = false;
     return showStory();
   }
-  telling = true;
+  // at the end of the story, from its beginning
+  if (story.done && (story.ended || story.full)) return arrive(loadExample(catalogue.find(x => x.story).id));
   const mine = story;
+  telling = true;
+  if (!story.done) await run();
   // a stop, an edit, another program or a run that failed ends it
-  while (telling && story === mine && story.done && !story.ended && !story.full) await nextWord();
+  while (telling && story === mine && story.done && !story.ended && !story.full) {
+    const from = performance.now();
+    await nextWord();
+    pace = Math.max(600, performance.now() - from);
+  }
   if (story !== mine) return;
   telling = false;
   showStory();
@@ -1001,17 +1037,18 @@ timeline.onhover = (h, e) => {
   else tip(`waits (${reasons[waits.reason[h.index]]})\n${queueName.get(waits.queue[h.index])}, cycles ${n(waits.from[h.index])} to ${n(waits.to[h.index])}`, e);
 };
 chip.onhover = (h, e) => {
-  $('chip').style.cursor = h && recording ? 'pointer' : '';
+  $('chip').style.cursor = h && h.kind !== 'unit' && recording ? 'pointer' : '';
   if (!h) return tip(null);
   if (h.kind === 'value') {
     const v = elements('i8', [recording.bytes(h.value)]);
     return tip(`${v.slice(0, 8).join(' ')}${v.length > 8 ? ' …' : ''}\n${nameOf(h)} as i8, written in cycle ${n(h.born)}`, e);
   }
+  if (h.kind === 'unit') return tip(`${h.name}\n${h.about}`, e);
   const now = recording?.executing(cycle).filter(i => recording.exec.queue[i] === h.queue.id) ?? [];
   tip([h.queue.name, ...now.map(i => recording.texts[recording.exec.text[i]])].join('\n'), e);
 };
 chip.onpick = h => {
-  if (!recording) return;
+  if (!recording || h.kind === 'unit') return;
   pause();
   if (h.kind === 'value') return pick(h);
   // a queue: on to its next instruction, or round to its first
@@ -1025,7 +1062,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   timeline.draw();
 });
 
-$('run').onclick = () => (running ? stop() : run());
+/** What the Run button does: the story writes on by itself, any other program runs once. */
+function start() {
+  if (running || telling) return stop();
+  const writes = story && editors.data.value === story.sheet && !story.ended && !story.full;
+  return writes ? tell() : run();
+}
+$('run').onclick = start;
 $('example').onchange = act(e => {
   clearAddress();
   return arrive(loadExample(e.target.value));
@@ -1071,7 +1114,7 @@ document.addEventListener(
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
-    run();
+    if (!telling) running ? run() : start();
   }
 });
 
@@ -1090,6 +1133,7 @@ try {
   const taught = catalogue.filter(x => x.lesson).map(x => Object.assign(x.lesson, { id: x.id }));
   lessons = new Lessons(taught, { go, read: () => editors.program.value, write: rewrite });
   $('learn').hidden = !taught.length;
+  $('module').textContent = `a ${(wasm.byteLength / 1e6).toFixed(1)} MB simulator`;
   sim = ready;
   try {
     if (!(await openAddress())) await loadExample(catalogue[0].id);

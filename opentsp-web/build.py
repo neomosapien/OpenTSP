@@ -114,7 +114,7 @@ def site(out, stories=None):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "story", "lessons", "sim", "editor", "recording", "stages", "chip", "timeline", "app"]
+    order = ["util", "values", "share", "story", "lessons", "sim", "editor", "recording", "stages", "die", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")
@@ -126,7 +126,7 @@ def single(out, page):
         text = re.sub(r"^export ", "", text, flags=re.M)
         # a module keeps its own names to itself, here as in a file of its own
         scripts.append(f"const {{ {exported} }} = (() => {{\n{text}return {{ {exported} }};\n}})();\n" if exported else text)
-    files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] != "js"}
+    files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] not in ("js", "fonts")}
     data = {n: base64.b64encode(p.read_bytes()).decode() for n, p in files.items() if n not in ("index.html", "style.css")}
     worker = json.dumps((out / "js/worker.js").read_text())
     loader = f"""globalThis.OPENTSP_FILES = (() => {{
@@ -140,7 +140,9 @@ def single(out, page):
 """
     script = (loader + "\n".join(scripts)).replace("</script", "<\\/script").replace("import.meta.url", "location.href")
     html = (out / "index.html").read_text()
-    html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{(out / 'style.css').read_text()}</style>")
+    font = lambda m: f"url(data:font/woff2;base64,{base64.b64encode((out / m[1]).read_bytes()).decode()})"
+    style = re.sub(r"url\((fonts/[\w.-]+)\)", font, (out / "style.css").read_text())
+    html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{style}</style>")
     html = html.replace('<script type="module" src="js/app.js"></script>', "<script type=\"module\">\n" + script + "</script>")
     page.write_text(html)
 
