@@ -307,6 +307,44 @@ test('the stages a program names are a map of its run', async t => {
   assert.equal(await page.isVisible('#tab-stages'), false);
 });
 
+test('the utilization of the units, for the run and for a part of it', async t => {
+  const page = await open(t);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.click('#tab-usage');
+  assert.equal(await page.textContent('#usage-sum'), '17 cycles · 0.2 instructions per cycle on average · 4 of 144 queues used');
+  const row = name => page.$eval(`#units tr:has([data-unit="${name}"])`, r => [...r.cells].slice(1).map(c => c.textContent));
+  assert.deepEqual(await row('VXM'), ['5.9%', '', '0.4%', 'VXM[0] 5.9%', '1 of 16', '1']);
+  assert.deepEqual(await row('SXM W'), ['0.0%', '', '0.0%', 'none', '0 of 14', '0']);
+  // nothing to choose from without stages
+  assert.equal(await page.isVisible('#part'), false);
+  assert.equal(await page.isVisible('#heat'), false);
+  await page.click('#units .link:text("VXM[0]")');
+  assert.equal(await page.inputValue('#cycle'), '9');
+  await page.click('[data-unit="MEM W"]');
+  assert.equal(await page.locator('#units .queues li').count(), 44);
+  assert.equal(await page.locator('#units .queues li:not(.idle)').count(), 2);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.unit), 'MEM W');
+  // with stages: the choice stays over the next run, and falls back when its stage is gone
+  const plain = await page.inputValue('#source');
+  await page.fill('#source', `; stage @cycle=0: Work / Read\n; stage @cycle=7: Work / Add\n; stage @cycle=15: Store\n${plain}`);
+  await page.click('#run');
+  await page.waitForSelector('#by-stage tr >> nth=3');
+  assert.deepEqual(await page.$$eval('#part option', o => o.map(x => x.textContent)), ['Whole run', 'Read', 'Add', 'Store', 'Work']);
+  assert.deepEqual(await page.$$eval('#by-stage tr:nth-child(3) td', c => c.map(x => x.textContent)), ['–', '–', '–', '12.5%', '–', '–', '–']);
+  await page.click('#by-stage .link:text("Add")');
+  assert.match(await page.textContent('#usage-sum'), /^8 cycles .* 1 of 144 queues used$/);
+  assert.equal((await row('VXM'))[0], '12.5%');
+  await shot(page, '9-utilization');
+  await page.click('#run');
+  await page.waitForFunction(() => !document.getElementById('pane-usage').classList.contains('stale'));
+  assert.equal(await page.$eval('#part', s => s.selectedOptions[0].textContent), 'Add');
+  await page.fill('#source', plain);
+  assert.equal(await page.$eval('#pane-usage', p => p.classList.contains('stale')), true);
+  await page.click('#run');
+  await page.waitForFunction(() => /^17 cycles/.test(document.getElementById('usage-sum').textContent));
+});
+
 test('an edited program gives another result, and the keyboard runs it', async t => {
   const page = await open(t);
   await page.click('#run');
@@ -555,7 +593,15 @@ test('the schedule shows every queue and leads to its cycles', async t => {
   await says(page, 'Ready');
   await page.click('#run');
   await says(page, 'Ran 109 cycles');
-  await page.click('#tab-schedule');
+  // it is drawn to its full width at once, not in the frame after
+  const inFirstFrame = await page.evaluate(() => {
+    document.getElementById('tab-schedule').click();
+    const canvas = document.getElementById('schedule');
+    const r = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: r.x + 92 + (6.5 * (r.width - 100)) / 109, clientY: r.y + 33 }));
+    return document.getElementById('tip').textContent;
+  });
+  assert.match(inFirstFrame, /^read 0x10.*cycle 6$/s);
   const box = async () => page.locator('#schedule').boundingBox();
   let b = await box();
   // the first row is MEM[0], which reads in cycle 6

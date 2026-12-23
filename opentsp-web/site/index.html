@@ -141,11 +141,31 @@
         <button role="tab" id="tab-results" aria-controls="pane-results" aria-selected="true">Results</button>
         <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="false" tabindex="-1">Problems</button>
         <button role="tab" id="tab-stages" aria-controls="pane-stages" aria-selected="false" tabindex="-1" hidden>Stages</button>
+        <button role="tab" id="tab-usage" aria-controls="pane-usage" aria-selected="false" tabindex="-1">Utilization</button>
         <button role="tab" id="tab-schedule" aria-controls="pane-schedule" aria-selected="false" tabindex="-1">Schedule</button>
       </div>
       <div class="panel" role="tabpanel" id="pane-results" aria-labelledby="tab-results"></div>
       <div class="panel" role="tabpanel" id="pane-problems" aria-labelledby="tab-problems" hidden><ul id="problem-list"></ul></div>
       <div class="panel" role="tabpanel" id="pane-stages" aria-labelledby="tab-stages" hidden></div>
+      <div class="panel" role="tabpanel" id="pane-usage" aria-labelledby="tab-usage" hidden>
+        <p class="quiet" id="no-usage">Run the program to see how busy each unit is.</p>
+        <div id="has-usage" hidden>
+          <label class="part">Show <select id="part"></select></label>
+          <p id="usage-sum"></p>
+          <div class="scroll" tabindex="0" role="group" aria-label="Use of the units">
+            <table class="totals usage">
+              <thead><tr><th scope="col">Unit</th><th scope="col" class="number">At work</th><th class="wide"></th><th scope="col" class="number">Average queue</th><th scope="col">Busiest queue</th><th scope="col" class="number">Queues used</th><th scope="col" class="number">Instructions</th></tr></thead>
+              <tbody id="units"></tbody>
+            </table>
+          </div>
+          <p class="legend">A queue works in a cycle in which it executes an instruction. <b>At work</b> is the share of the cycles in which at least one queue of the unit does. <b>Average queue</b> is the share for one queue, averaged over all queues of the unit. The time an instruction then takes inside the unit is not counted. Select a unit to see its queues.</p>
+          <div id="heat">
+            <h3>Stage by stage</h3>
+            <div class="scroll" tabindex="0" role="group" aria-label="Share of the cycles at work, by stage and unit"><table class="heat" id="by-stage"></table></div>
+            <p class="legend">The share of a stage’s cycles in which the unit is at work. The stronger the shade, the more.</p>
+          </div>
+        </div>
+      </div>
       <div class="panel" role="tabpanel" id="pane-schedule" aria-labelledby="tab-schedule" hidden>
         <p class="quiet" id="no-schedule">Run the program to see its schedule.</p>
         <div id="has-schedule" hidden>

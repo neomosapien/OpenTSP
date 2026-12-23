@@ -112,6 +112,12 @@ export class Timeline {
     this.draw();
   }
 
+  /** The view has just come into sight: until then it had no width to fit the run into. */
+  appear() {
+    if (this.#fitted) this.fit();
+    else this.draw();
+  }
+
   /** Whether the stages of a group are wide enough to be drawn one by one. */
   #shown(group) {
     return ((group.to - group.from + 1) * this.#scale) / group.stages.length > 36;

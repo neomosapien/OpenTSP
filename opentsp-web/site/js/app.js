@@ -10,6 +10,7 @@ import { Lessons } from './lessons.js';
 import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
+import { UsagePanel } from './usage.js';
 import { TYPES, elements, width } from './values.js';
 import { $, download, el, gunzip, plural, prose } from './util.js';
 
@@ -105,8 +106,9 @@ function select(tab) {
     t.tabIndex = on ? 0 : -1;
     $(t.getAttribute('aria-controls')).hidden = !on;
   }
+  if (tab.id === 'tab-usage') usage.draw();
   if (tab.id === 'tab-schedule') {
-    timeline.draw();
+    timeline.appear();
     $('pane-schedule').scrollIntoView({ block: 'nearest' });
   }
 }
@@ -388,7 +390,7 @@ const n = x => x.toLocaleString('en');
 /** The parts that show the last run are dimmed while they do not belong to the text. */
 function outdated() {
   fresh = false;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
   editors.program.executing(new Set());
 }
 
@@ -442,6 +444,7 @@ function forget() {
   $('no-schedule').hidden = false;
   $('has-schedule').hidden = true;
   showStages();
+  usage.show(null);
 }
 const CONTROLS = ['back', 'play', 'next', 'cycle', 'scrub', 'speed', 'values'];
 
@@ -451,7 +454,7 @@ function showRun(summary, tables, named) {
   picked = chip.picked = null;
   outdated();
   fresh = true;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-schedule']) $(id).classList.remove('stale');
   for (const id of CONTROLS) $(id).disabled = false;
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
@@ -460,6 +463,7 @@ function showRun(summary, tables, named) {
   chip.show(recording.machine, recording);
   timeline.show(recording);
   showStages();
+  usage.show(recording);
   $('scrub').max = $('cycle').max = recording.last;
   $('of').textContent = `of ${n(recording.last)}`;
   // a problem is shown where it happens; a run without one plays
@@ -574,6 +578,7 @@ const jump = t => {
   pause();
   goto(t);
 };
+const usage = new UsagePanel(jump);
 
 function pause() {
   const was = playing;

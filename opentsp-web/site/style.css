@@ -186,6 +186,29 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 .totals .number { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .totals i { display: block; min-width: 1px; height: 10px; background: var(--ink); border-radius: 0 4px 4px 0; }
 .totals .wide { width: 34%; }
+.part { font-weight: 600; }
+#usage-sum { margin: 10px 0 6px; }
+.scroll { overflow-x: auto; }
+.usage th, .heat th { white-space: nowrap; }
+.usage tbody th { color: var(--ink); }
+.usage td { white-space: nowrap; }
+.usage .wide { width: 22%; min-width: 80px; }
+.usage .idle, .queues .idle { color: var(--soft); }
+.fold { min-height: 30px; padding: 0 6px 0 0; border: 0; background: none; font-weight: 600; white-space: nowrap; }
+.fold:hover { background: none; text-decoration: underline; }
+.fold::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--soft); }
+.fold[aria-expanded=true]::before { content: "▾"; }
+.queues ul { list-style: none; margin: 0; padding: 4px 0 8px 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 2px 26px; }
+.queues li { display: grid; grid-template-columns: 96px 1fr 48px; align-items: center; gap: 8px; font-size: 13px; }
+.queues .link { justify-self: start; }
+.meter { height: 6px; background: var(--line); border-radius: 0 3px 3px 0; }
+.totals .meter i { height: 6px; border-radius: 0 3px 3px 0; }
+.totals .idle .meter i { min-width: 0; }
+.heat { border-collapse: separate; border-spacing: 2px; font-size: 13px; }
+.heat th { text-align: start; color: var(--soft); padding: 3px 12px 3px 0; }
+.heat .number { text-align: end; font-variant-numeric: tabular-nums; padding: 5px 9px; min-width: 62px; }
+.heat td { border-radius: 4px; background: color-mix(in srgb, var(--ink) var(--much), var(--paper)); }
+.heat .now th { box-shadow: inset 3px 0 var(--ink); padding-inline-start: 9px; }
 @media (max-width: 560px) {
   .stagebar label { flex: 1 1 0; }
   .totals .wide { display: none; }

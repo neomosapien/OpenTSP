@@ -11,7 +11,7 @@ web-serve port="8080": web-build
 # The page's own logic, and the WebAssembly simulator against the native tools on every program case.
 web-test: web-build
     cargo build --release -p ots-asm -p tsp-iss
-    node --test opentsp-web/tests/model.test.mjs opentsp-web/tests/lessons.test.mjs opentsp-web/tests/explain.test.mjs opentsp-web/tests/picture.test.mjs opentsp-web/tests/parity.test.mjs
+    node --test opentsp-web/tests/model.test.mjs opentsp-web/tests/lessons.test.mjs opentsp-web/tests/explain.test.mjs opentsp-web/tests/usage.test.mjs opentsp-web/tests/picture.test.mjs opentsp-web/tests/parity.test.mjs
 
 # The built page in Chromium (Playwright).
 web-page-test: web-build
