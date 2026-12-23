@@ -83,6 +83,15 @@ def examples(out, stories):
         else:
             for key in ("source", "data"):
                 shutil.copyfile(HERE / "examples" / x[key], out / x[key])
+    first = 1 + max(k for k, x in enumerate(listed) if x["group"] == "Start here")
+    lessons = HERE / "examples/lessons"
+    for k, x in enumerate(json.loads((lessons / "index.json").read_text()), 1):
+        name = f"lesson-{x.pop('name')}"
+        entry = {"id": name, "group": "Guided lessons", "title": f"{k}. {x['title']}", "lesson": x}
+        for key, end in (("source", ".ots"), ("data", ".txt"), ("solution", ".solution.ots"), ("check", ".check.txt")):
+            entry[key] = name + end
+            shutil.copyfile(lessons / (name.removeprefix("lesson-") + end), out / entry[key])
+        listed.insert(first + k - 1, entry)
     if stories:
         for key in ("source", "data", "weights", "story"):
             shutil.copyfile(stories / STORY[key], out / STORY[key])
@@ -105,7 +114,7 @@ def site(out, stories=None):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "story", "sim", "editor", "recording", "stages", "chip", "timeline", "app"]
+    order = ["util", "values", "share", "story", "lessons", "sim", "editor", "recording", "stages", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")

@@ -348,14 +348,16 @@ test('every example runs, and the simulator is not surprised by any', async t =>
   assert(listed.length > 15);
   // what the examples about mistakes show
   const special = { late: /2 problems; a result is not/, timing: /4 problems/, banks: /2 problems/, rotate: /1 problem;/, host: /^Ran 312 cycles\w/, refused: /mistake in line 7/ };
-  for (const { id } of listed) {
+  // the lessons begin with a program that does not do its task
+  const unsolved = /A result is not the expected one|a result is not the expected one/;
+  for (const { id, lesson } of listed) {
     const before = await page.inputValue('#source');
     await page.selectOption('#example', id);
     // the page is ready again once the example is loaded, or names its mistake (the one before may have named its own)
     if (id !== listed[0].id) await page.waitForFunction(s => document.getElementById('source').value !== s && /^(Ready|The)/.test(document.getElementById('status').textContent), before);
     await page.click('#run');
     await page.waitForFunction(() => /^(Ran|The)/.test(document.getElementById('status').textContent));
-    assert.match(await page.textContent('#status'), special[id] ?? /^Ran [\d,]+ cycles\. Every result is as expected/, id);
+    assert.match(await page.textContent('#status'), special[id] ?? (lesson ? unsolved : /^Ran [\d,]+ cycles\. Every result is as expected/), id);
   }
 });
 
@@ -632,6 +634,92 @@ test('weights fill the names of the program, and files can be dropped', async t 
   for (const name of names) assert.equal(sheet.filter(l => l.startsWith(`${name} =`)).length, 1, name);
 });
 
+test('a lesson checks the program, helps, and keeps what was made of it', async t => {
+  const page = await open(t);
+  const part = (name, end) => readFileSync(join(site, `examples/lesson-${name}${end}`), 'utf8');
+  const end = words => page.waitForFunction(w => document.getElementById('lesson-end').textContent.startsWith(w), words);
+  const marks = () => page.locator('#goals [role=img]').evaluateAll(all => all.map(e => e.getAttribute('aria-label')));
+  assert.equal(await page.isHidden('#lesson'), true);
+  await page.click('#learn');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 1:'));
+  assert.equal(await page.inputValue('#example'), 'lesson-cross');
+  assert.deepEqual(await marks(), ['open', 'open']);
+  await page.click('#run');
+  await end('Not there yet');
+  assert.deepEqual(await marks(), ['met', 'not met']);
+  assert.equal(await page.isHidden('#lesson-next'), true);
+  await shot(page, 'lesson');
+  // one hint after the other
+  for (const k of [1, 2, 3]) {
+    await page.click('#hint');
+    assert.equal(await page.locator('#hints li').count(), k);
+  }
+  assert.equal(await page.isDisabled('#hint'), true);
+  // another expectation in the data sheet does not solve it
+  await page.click('#tab-data');
+  await page.fill('#sheet', part('cross', '.txt').replace('ramp 0 1\n', 'ramp 0 1\n').replace(/expect.*/, 'expect 56:0x9 = i8 0'));
+  await page.click('#run');
+  await end('It works for the numbers on the data sheet, but not for others');
+  await page.fill('#sheet', part('cross', '.txt'));
+  // a program the other numbers do not fit is not called wrong for no reason
+  await page.click('#tab-ots');
+  await page.fill('#source', part('cross', '.ots').replaceAll(/\bx, /g, 'z, '));
+  await page.click('#tab-data');
+  await page.fill('#sheet', part('cross', '.txt').replace('x = ', 'z = '));
+  await page.click('#run');
+  await end('The check could not run your program: ');
+  await page.fill('#sheet', part('cross', '.txt'));
+  // the solution can be seen and does not count, and the own program comes back
+  await page.click('#tab-ots');
+  await page.fill('#source', '; mine\n' + part('cross', '.ots'));
+  await page.click('#solution');
+  assert.equal(await page.inputValue('#source'), part('cross', '.solution.ots'));
+  await page.click('#run');
+  await end('This is the solution.');
+  assert.equal(await page.textContent('#lessons :first-child'), '1');
+  await page.click('#solution');
+  assert.match(await page.inputValue('#source'), /^; mine\n; Lesson 1:/);
+  assert.deepEqual(await marks(), ['open', 'open']);
+  // solved by an edit
+  await edit(page, 'MEM[44]', 'MEM[56]');
+  await edit(page, '@cycle=12', '@cycle=15');
+  await page.click('#run');
+  await end('Solved.');
+  assert.deepEqual(await marks(), ['met', 'met']);
+  await shot(page, 'lesson-solved');
+  assert.equal(await page.locator('#lesson-next').evaluate(b => b.getBoundingClientRect().bottom <= b.closest('#lesson').getBoundingClientRect().bottom), true);
+  await page.click('#lesson-next');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 2:'));
+  assert.equal(await page.isHidden('#notice'), true);
+  assert.equal(await page.getAttribute('#lessons :first-child', 'aria-label'), 'Lesson 1: A word crosses the chip, solved');
+  // back to the first one, as it was left, and from its start
+  await page.click('#lessons :first-child');
+  await page.waitForFunction(() => document.getElementById('source').value.includes('MEM[56]'));
+  assert.match(await page.inputValue('#source'), /^; mine/);
+  await page.click('#again');
+  assert.equal(await page.inputValue('#source'), part('cross', '.ots'));
+  // another example closes the lesson, and the button leads to the first one that is not solved
+  await page.selectOption('#example', 'block');
+  await page.waitForFunction(() => document.getElementById('lesson').hidden);
+  await page.click('#run');
+  await page.waitForFunction(() => /^Ran/.test(document.getElementById('status').textContent));
+  assert.equal(await page.isVisible('#tab-stages'), true); // the block names its stages
+  await page.click('#learn');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 2:'));
+});
+
+test('a lesson with a limit wants the cycles too', async t => {
+  const page = await open(t, {}, base, '#example=lesson-loop');
+  // the four pairs one after the other: right, but slow
+  const pair = k => `bundle @cycle=${20 * k} {\n  MEM[8]: read y+0x${k}, E:4, 0x0\n}\nbundle @cycle=${20 * k + 1} {\n  MEM[4]: read x+0x${k}, E:0, 0x0\n}\nbundle @cycle=${20 * k + 8} {\n  VXM[0]: add.i8 E:8, E:0, E:4\n}\nbundle @cycle=${20 * k + 16} {\n  MEM[44]: write 0x${(9 + k).toString(16)}, E:8, 0x0\n}\n`;
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 4:'));
+  const head = (await page.inputValue('#source')).split('bundle')[0];
+  await page.fill('#source', head + [0, 1, 2, 3].map(pair).join(''));
+  await page.click('#run');
+  await page.waitForFunction(() => document.getElementById('lesson-end').textContent.startsWith('Not there yet'));
+  assert.deepEqual(await page.locator('#goals [role=img]').evaluateAll(all => all.map(e => e.getAttribute('aria-label'))), ['met', 'met', 'not met']);
+});
+
 test('the browser asks before edits are lost, and not after they are saved', async t => {
   const page = await open(t);
   let asked = 0;
@@ -654,6 +742,14 @@ test('the browser asks before edits are lost, and not after they are saved', asy
   await again();
   assert.equal(asked, 1);
   assert.match(await page.inputValue('#source'), /sub\.i8/);
+  // the program of a lesson that is not in view counts too
+  await page.selectOption('#example', 'lesson-cross');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 1:'));
+  await edit(page, 'MEM[44]', 'MEM[48]');
+  await page.click('#lessons :nth-child(2)');
+  await page.waitForFunction(() => document.getElementById('source').value.startsWith('; Lesson 2:'));
+  await again();
+  assert.equal(asked, 2);
 });
 
 test('an example that does not arrive does not block the page', async t => {

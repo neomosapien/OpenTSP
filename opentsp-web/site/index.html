@@ -12,6 +12,7 @@
 <header>
   <h1>OpenTSP playground</h1>
   <label class="pick"><span class="hidden">Example</span><select id="example" disabled></select></label>
+  <button id="learn" title="Learn the chip in short tasks" hidden disabled>Guided lessons</button>
   <button id="run" class="primary" title="Ctrl+Enter or ⌘+Enter" disabled>Run</button>
   <div class="actions">
     <button id="open" title="Open .ots, .txt, .elf or .safetensors files, or drop them on the page" disabled>Open</button>
@@ -32,6 +33,19 @@
 </header>
 <main>
   <section class="left" aria-label="Sources">
+    <section id="lesson" aria-label="Lesson" hidden>
+      <nav aria-label="Lessons"><span aria-hidden="true">Lesson</span><span id="lessons"></span></nav>
+      <div id="lesson-text"></div>
+      <ul id="goals" aria-label="Goals"></ul>
+      <ol id="hints" aria-label="Hints" hidden></ol>
+      <p id="lesson-end" role="status"></p>
+      <div class="lesson-actions">
+        <button id="lesson-next" class="primary" hidden>Next lesson</button>
+        <button id="hint">Hint</button>
+        <button id="solution">Show the solution</button>
+        <button id="again">Start over</button>
+      </div>
+    </section>
     <div class="tabs" role="tablist" aria-label="Sources">
       <button role="tab" id="tab-ots" aria-controls="pane-ots" aria-selected="true">Program</button>
       <button role="tab" id="tab-data" aria-controls="pane-data" aria-selected="false" tabindex="-1">Data</button>

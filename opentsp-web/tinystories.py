@@ -32,6 +32,7 @@ import numpy as np
 
 from opentsp_tools import profile as tprofile
 from opentsp_tools import refasm
+from opentsp_vllm.models.tinystories import emit_block
 from opentsp_vllm.models.tinystories import emit_step
 from opentsp_vllm.models.tinystories import reference
 from opentsp_vllm.models.tinystories import weights as W
@@ -43,18 +44,6 @@ PROFILE = "ref"
 POSITION = len(PROMPT_IDS) - 1            # the first run reads the last token of the prompt
 CHUNK, CHUNKS = emit_step.CHUNK, emit_step.MAX_HEAD_CHUNKS
 END = "<|endoftext|>"
-# the stages of a layer in plain words, by the last mark of the emitter each one ends with
-STAGES = {
-    "xn": "Normalize for attention",
-    "kv": "Query, key, value",
-    "scores": "Attention scores",
-    "softmax": "Softmax",
-    "context": "Weighted sum",
-    "h1": "Attention output",
-    "ln2": "Normalize for feed-forward",
-    "out": "Feed-forward",
-    "final_ln": "Final normalization",
-}
 # the tensors a host rewrites for every token: the vector, the mask, the keys and the values
 INPUTS = ("x0p", "maskp", "kc", "vc")
 
@@ -130,14 +119,8 @@ def story(w, ids):
 
 
 def stage_names(marks):
-    """The comments that name the stages to the page. A mark is the last cycle of its stage."""
-    lines, begin = [], 0
-    for layer, mark, end in marks:
-        if mark in STAGES:
-            name = STAGES[mark] if layer == CFG.layers else f"Layer {layer + 1} / {STAGES[mark]}"
-            lines.append(f"; stage @cycle={begin}: {name}\n")
-            begin = end + 1
-    return "".join(lines) + f"; stage @cycle={begin}: Output head\n"
+    """The comments that name the stages to the page."""
+    return emit_block.stage_comments(marks, lambda layer, stage: stage if layer == CFG.layers else f"Layer {layer + 1} / {stage}", "Output head")
 
 
 def number(x):

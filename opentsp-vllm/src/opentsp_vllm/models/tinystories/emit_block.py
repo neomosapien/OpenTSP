@@ -605,10 +605,37 @@ def expected_out(inp):
     return exact_ref.layer_step(inp.cfg, inp.layer, inp.x0, inp.k_slots, inp.v_slots, inp.mask)[0]
 
 
+# the stages of a layer in plain words, by the last mark of the emitter each one ends with
+STAGES = {
+    "xn": "Normalize for attention",
+    "kv": "Query, key, value",
+    "scores": "Attention scores",
+    "softmax": "Softmax",
+    "context": "Weighted sum",
+    "h1": "Attention output",
+    "ln2": "Normalize for feed-forward",
+    "out": "Feed-forward",
+    "final_ln": "Final normalization",
+}
+
+
+def stage_comments(marks, name=lambda layer, stage: stage, rest=None):
+    """The comment lines `; stage @cycle=N: name` that the browser playground makes a map of the run from. A mark is the last
+    cycle of its stage; `rest` names what follows the last one."""
+    lines, begin = [], 0
+    for layer, mark, end in marks:
+        if mark in STAGES:
+            lines.append(f"; stage @cycle={begin}: {name(layer, STAGES[mark])}\n")
+            begin = end + 1
+    return "".join(lines) + (f"; stage @cycle={begin}: {rest}\n" if rest else "")
+
+
 def build(p, pos, seed=SEED, stop=None, w=None):
     """(program text, case) of the block at position `pos` on profile `p`; `w`: weights other than the synthetic ones
     (opentsp-vllm/src/opentsp_vllm/models/tinystories/torch_reference.py binds the real checkpoint's layer 0)."""
     needs.SHOWCASE.check(p)
     blk = Block(p, block_inputs(pos, seed, w))
     blk.run(stop)
-    return blk.k.done("block")
+    text, case = blk.k.done("block")
+    head = text.index(".arch ")
+    return text[:head] + stage_comments(blk.marks) + text[head:], case

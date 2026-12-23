@@ -5,6 +5,7 @@ import { Editor } from './editor.js';
 import { NONE, Recording, lowerBound } from './recording.js';
 import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
+import { Lessons } from './lessons.js';
 import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
@@ -69,6 +70,8 @@ let weights = null;
 /** The story of the whole-model example, or null, and whether it goes on by itself. */
 let story = null;
 let telling = false;
+/** The guided lessons, once their list is here. */
+let lessons = null;
 /** The example shown, as {id, source, data, weights}, or null. */
 let example = null;
 /** The name of files to save. */
@@ -294,6 +297,13 @@ async function run() {
   if (!told && story) story.done = false;
   finished(reply, named);
   showStory();
+  if (lessons.current) return assess(reply.summary);
+}
+
+/** Run the program of a lesson on the numbers that decide. */
+async function assess(shown) {
+  const reply = await ask('run', null, { data: lessons.current.check });
+  if (reply) lessons.judge(reply.summary, shown.expectations_met === true);
 }
 
 function stop() {
@@ -328,6 +338,7 @@ function changed() {
   pause();
   outdated();
   showStory();
+  lessons?.reset();
   clearAddress();
   clearTimeout(typing);
   typing = setTimeout(() => sim && check(), 350);
@@ -672,8 +683,9 @@ function showWeights() {
 /** Put a program and its data into the editors. Edits it replaces can be brought back. */
 function load(project, name) {
   if (project.source.length + project.data.length > TEXT_LARGEST) throw new Error('This is too large for the editors.');
-  const before = { ...request(), example, title, story };
-  const lost = !same(kept, before);
+  const before = { ...request(), example, title, story, lesson: lessons.current };
+  // a lesson keeps the program that was made of it
+  const lost = !same(kept, lessons.current ? { ...before, source: kept.source } : before);
   clearTimeout(typing);
   edition++;
   sim.stop();
@@ -683,8 +695,10 @@ function load(project, name) {
   story = project.story ?? null;
   kept = { source: project.source, data: project.data, weights };
   title = name;
+  lessons.show(project.lesson ?? null);
   editors.program.value = project.source;
   editors.data.value = project.data;
+  lessons.draw();
   showWeights();
   select($('tab-ots'));
   forget();
@@ -732,10 +746,23 @@ async function loadExample(id) {
     project.weights = { name: x.weights.replace(/\.gz$/, ''), bytes };
     project.story = new Story(JSON.parse(new TextDecoder().decode(host)), project.data);
   }
+  if (x.lesson) {
+    const [solved, check] = await Promise.all([x.solution, x.check].map(f => text(`examples/${f}`)));
+    project.lesson = Object.assign(x.lesson, { start: source, solved, check });
+  }
   if (mine !== arrival) return;
   load(project, id);
   example = { id, ...kept };
+  const draft = x.lesson && lessons.drafts.get(id);
+  if (draft && draft !== source) rewrite(draft);
   $('example').value = id;
+}
+
+/** Put another version of the program into the editor, as if it were typed. */
+function rewrite(source) {
+  editors.program.value = source;
+  select($('tab-ots'));
+  changed();
 }
 
 /** Open files by the ends of their names: a program or an object, data sheets and weights. */
@@ -1003,6 +1030,10 @@ $('example').onchange = act(e => {
   clearAddress();
   return arrive(loadExample(e.target.value));
 });
+$('learn').onclick = act(() => {
+  clearAddress();
+  return arrive(loadExample(lessons.next.id));
+});
 $('open').onclick = () => $('files').click();
 $('files').onchange = act(e => {
   const opened = arrive(openFiles(e.target.files));
@@ -1012,7 +1043,7 @@ $('files').onchange = act(e => {
 for (const b of document.querySelectorAll('[data-save]')) b.onclick = act(() => save(b.dataset.save));
 $('share').onclick = act(share);
 addEventListener('hashchange', act(() => arrive(openAddress())));
-addEventListener('beforeunload', e => !same(kept, request()) && e.preventDefault());
+addEventListener('beforeunload', e => (!same(kept, request()) || lessons?.edited) && e.preventDefault());
 
 document.addEventListener('pointerdown', e => $('save').contains(e.target) || ($('save').open = false));
 $('save').addEventListener('keydown', e => {
@@ -1055,6 +1086,10 @@ try {
       el('optgroup', { label: name }, ...catalogue.filter(x => x.group === name).map(x => el('option', { value: x.id }, x.title))),
     ),
   );
+  const go = act(id => (clearAddress(), arrive(loadExample(id))));
+  const taught = catalogue.filter(x => x.lesson).map(x => Object.assign(x.lesson, { id: x.id }));
+  lessons = new Lessons(taught, { go, read: () => editors.program.value, write: rewrite });
+  $('learn').hidden = !taught.length;
   sim = ready;
   try {
     if (!(await openAddress())) await loadExample(catalogue[0].id);
@@ -1062,7 +1097,7 @@ try {
     await loadExample(catalogue[0].id);
     notify(`${e.message} The first example is shown instead.`);
   }
-  for (const id of ['example', 'run', 'open', 'share']) $(id).disabled = false;
+  for (const id of ['example', 'learn', 'run', 'open', 'share']) $(id).disabled = false;
 } catch (e) {
   status('The simulator could not be loaded', e.message, 'bad');
 }
