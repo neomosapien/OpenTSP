@@ -185,6 +185,21 @@ def test_objects_table_is_consistent_with_regions(built):
     assert objects["L2.up0"]["addr"][0] == q["addr"][0] + 24 and objects["L2.dn0"]["addr"][0] == q["addr"][0] + 40
 
 
+def packages(out, manifest, tmp_path):
+    """The physical package that the specification's `wpack` and the toolchain's make of the export's raw files (tensor order
+    of the manifest)."""
+    import case_runner as runner_util
+    runner_util.ensure_binaries()
+    args = [f"{e['name']}={e['dtype']}:{out / 'raw' / (e['name'] + '.bin')}" for e in manifest["externs"]]
+    built = []
+    for i, tool in enumerate(([sys.executable, os.path.join(_paths.SPEC, "tools", "tsp_as.py")], [runner_util.ASM])):
+        path = tmp_path / f"wpack{i}.safetensors"
+        r = subprocess.run([*tool, "wpack", "--profile", "ref", "-o", str(path), *args], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        built.append(path.read_bytes())
+    return built
+
+
 def test_export_cli_wpack_parity_and_determinism(tmp_path):
     out1, out2 = tmp_path / "a", tmp_path / "b"
     env = dict(os.environ)
@@ -192,17 +207,15 @@ def test_export_cli_wpack_parity_and_determinism(tmp_path):
         r = subprocess.run([sys.executable, os.path.join(_paths.HERE, "export.py"), "--synthetic", "1", "--out", str(out), "--raw"],
                            capture_output=True, text=True, env=env)
         assert r.returncode == 0, r.stderr
-    p1, p2 = (open(o / "model.safetensors", "rb").read() for o in (out1, out2))
-    assert p1 == p2
+    files = [sorted(q.relative_to(o) for q in o.rglob("*") if q.is_file()) for o in (out1, out2)]
+    assert files[0] == files[1] and all((out1 / q).read_bytes() == (out2 / q).read_bytes() for q in files[0])
     m = json.load(open(out1 / "layout.json"))
-    assert m["schema"] == "opentsp.showcase-layout" and m["package_sha256"] == hashlib.sha256(p1).hexdigest()
+    assert m["schema"] == "opentsp.showcase-layout"
+    assert m["logical_sha256"] == hashlib.sha256((out1 / "weights.safetensors").read_bytes()).hexdigest()
     assert len(m["externs"]) == 264 and m["usage"]["max_words_in_a_slice"] > 0
-    # the same package from the toolchain's own `wpack` (raw files, tensor order of the manifest)
-    args = [f"{e['name']}={e['dtype']}:{out1 / 'raw' / (e['name'] + '.bin')}" for e in m["externs"]]
-    r = subprocess.run([sys.executable, os.path.join(_paths.SPEC, "tools", "tsp_as.py"), "wpack", "--profile", "ref",
-                        "-o", str(tmp_path / "wpack.safetensors")] + args, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    assert open(tmp_path / "wpack.safetensors", "rb").read() == p1
+    # the raw files make the physical package whose digest the manifest names, with either packer
+    for package in packages(out1, m, tmp_path):
+        assert hashlib.sha256(package).hexdigest() == m["package_sha256"] == PINNED_PACKAGE_SHA
 
 
 def test_synthetic_package_is_pinned():
@@ -213,7 +226,7 @@ def test_synthetic_package_is_pinned():
 
 
 PINNED_WEIGHTS_SHA = "c0ff39c8c9b300dc56d60a885a52b291a9f81a544f14f68fe8e9d26111f542e8"
-PINNED_PACKAGE_SHA = "dd2d52234f111d3c0b6782ab9eea107755c1fdd4e666e388438efe0b183da7e0"
+PINNED_PACKAGE_SHA = "9a88cb0470adda8860adb0a128a681a71f509c94a2f4977c345dc5c2e870e049"
 
 
 def test_forty_eight_head_chunks_are_placed_without_a_bank_or_overlap_violation():
@@ -539,12 +552,9 @@ def test_serve_export_writes_package_manifest_and_report(tmp_path):
     assert m["pool_conflicts"]["region"] == "kp" and "tx<s>" in m["pool_conflicts"]["against"]
     assert rep["text_source"].startswith("measured from emit_step_batch")
     L.check_report(rep)
-    assert m["package_sha256"] == hashlib.sha256(open(out / "model.safetensors", "rb").read()).hexdigest()
-    args = [f"{e['name']}={e['dtype']}:{out / 'raw' / (e['name'] + '.bin')}" for e in m["externs"]]
-    r = subprocess.run([sys.executable, os.path.join(_paths.SPEC, "tools", "tsp_as.py"), "wpack", "--profile", "ref",
-                        "-o", str(tmp_path / "wpack.safetensors")] + args, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    assert open(tmp_path / "wpack.safetensors", "rb").read() == open(out / "model.safetensors", "rb").read()
+    assert m["logical_sha256"] == hashlib.sha256((out / "weights.safetensors").read_bytes()).hexdigest()
+    for package in packages(out, m, tmp_path):
+        assert hashlib.sha256(package).hexdigest() == m["package_sha256"]
     # the default mode is untouched by the new options
     r = subprocess.run([sys.executable, os.path.join(_paths.HERE, "export.py"), "--synthetic", "1", "--layers", "2",
                         "--out", str(tmp_path / "x")], capture_output=True, text=True)
