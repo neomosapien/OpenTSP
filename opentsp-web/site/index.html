@@ -144,6 +144,7 @@
         <button role="tab" id="tab-usage" aria-controls="pane-usage" aria-selected="false" tabindex="-1">Utilization</button>
         <button role="tab" id="tab-memory" aria-controls="pane-memory" aria-selected="false" tabindex="-1">Memory</button>
         <button role="tab" id="tab-schedule" aria-controls="pane-schedule" aria-selected="false" tabindex="-1">Schedule</button>
+        <button role="tab" id="tab-compare" aria-controls="pane-compare" aria-selected="false" tabindex="-1">Compare</button>
       </div>
       <div class="panel" role="tabpanel" id="pane-results" aria-labelledby="tab-results"></div>
       <div class="panel" role="tabpanel" id="pane-problems" aria-labelledby="tab-problems" hidden><ul id="problem-list"></ul></div>
@@ -183,6 +184,22 @@
             <table class="totals words"><thead><tr><th scope="col">Address</th><th scope="col">Name</th><th scope="col">Contents</th><th scope="col">Written</th></tr></thead><tbody id="words"></tbody></table>
           </div>
           <p class="legend">A word has one byte for every lane. A 16-bit or 32-bit value has its bytes at the same address of two or four neighboring slices, which are then read together. A word that nobody wrote is zero and is not listed.</p>
+        </div>
+      </div>
+      <div class="panel" role="tabpanel" id="pane-compare" aria-labelledby="tab-compare" hidden>
+        <p id="compared"></p>
+        <div class="bar memory-bar"><button id="keep">Keep this run to compare with</button><button id="reopen">Open the program from before</button><button id="unkeep">Forget the kept run</button></div>
+        <div id="has-compare" hidden>
+          <p id="verdict"></p>
+          <div id="lengths"></div>
+          <ul id="remarks"></ul>
+          <div class="scroll" tabindex="0" role="group" aria-label="The two runs in numbers"><table class="totals changes figures"><thead><tr><td></td><th scope="col" class="number">Before</th><th scope="col" class="number">Now</th><th scope="col" class="number">Difference</th></tr></thead><tbody id="figures"></tbody></table></div>
+          <h3>Cycles of each stage</h3>
+          <p class="quiet" id="no-stage-changes"></p>
+          <div class="scroll" tabindex="0" role="group" aria-label="Cycles of each stage in both runs"><table class="totals changes"><thead><tr><th scope="col">Stage</th><th scope="col" class="number">Before</th><th scope="col" class="number">Now</th><th scope="col" class="number">Difference</th><td class="wide legend"><i class="k-before"></i> before <i class="k-exec"></i> now</td></tr></thead><tbody id="stage-changes"></tbody></table></div>
+          <h3>Units at work</h3>
+          <div class="scroll" tabindex="0" role="group" aria-label="Units at work in both runs"><table class="totals changes figures"><thead><tr><th scope="col">Unit</th><th scope="col" class="number">Before</th><th scope="col" class="number">Now</th><th scope="col" class="number">Points</th></tr></thead><tbody id="unit-changes"></tbody></table></div>
+          <p class="legend">The share of the cycles of each run in which at least one queue of the unit executes an instruction. A shorter run with the same work has higher shares.</p>
         </div>
       </div>
       <div class="panel" role="tabpanel" id="pane-schedule" aria-labelledby="tab-schedule" hidden>

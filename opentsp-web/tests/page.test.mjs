@@ -392,6 +392,61 @@ test('the memory after any cycle, and who wrote it', async t => {
   assert.deepEqual((await rows()).map(r => r.slice(0, 2)), [['0x20', 'y']]);
 });
 
+test('two runs side by side: the last of another program, or one that was kept', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  const go = async source => {
+    if (source) await page.fill('#source', source);
+    await page.click('#run');
+    await page.waitForFunction(() => /^Ran/.test(document.getElementById('status').textContent) && !document.getElementById('pane-compare').classList.contains('stale'));
+  };
+  const said = id => page.textContent(id);
+  const cycles = () => page.$$eval('#figures tr:first-child td', c => c.map(x => x.textContent));
+  const plain = await page.inputValue('#source');
+  const later = late => plain.replace(/@cycle=(\d+) \{/g, (_, c) => `@cycle=${Number(c) + late} {`);
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.click('#tab-compare');
+  assert.match(await said('#compared'), /^Change the program or open another version/);
+  assert.equal(await page.isVisible('#has-compare'), false);
+  // the same program again is nothing to compare with, and an edited one is
+  await go();
+  assert.equal(await page.isVisible('#has-compare'), false);
+  await go(later(5));
+  assert.match(await said('#compared'), /last run of another program: Add two vectors\. Now is the run in view: Add two vectors, edited\.$/);
+  assert.equal(await said('#verdict'), '5 cycles more than before (29.4%, 1.29 times as slow).');
+  assert.deepEqual(await cycles(), ['17', '22', '+5']);
+  const bars = await page.$$eval('#lengths .strip', s => s.map(x => x.getBoundingClientRect().width));
+  assert(Math.abs(bars[0] / bars[1] - 17 / 22) < 0.01, bars.join());
+  await shot(page, '9-compare');
+  // the one before moves on with every program, the kept one does not
+  await go(later(9));
+  assert.deepEqual(await cycles(), ['22', '26', '+4']);
+  await page.click('#keep');
+  assert.match(await said('#compared'), /^The run in view is kept/);
+  await go(later(3));
+  await go(later(1));
+  assert.deepEqual(await cycles(), ['26', '18', '−8']);
+  assert.match(await said('#compared'), /^Before is the run you kept/);
+  // an example from the menu is a program like any other, and its run is still compared with the kept one
+  await page.selectOption('#example', 'matmul');
+  await says(page, 'Ready');
+  assert.match(await said('#compared'), /^Run the program to compare it with Add two vectors, edited, 26 cycles\.$/);
+  // the program of the kept run comes back whole, and gives the same run
+  await page.click('#reopen');
+  assert.equal(await page.inputValue('#source'), later(9));
+  await go();
+  assert.equal(await said('#verdict'), 'Both runs take the same number of cycles.');
+  await page.click('#unkeep');
+  assert.deepEqual(await cycles(), ['18', '26', '+8']);
+  assert.equal(await page.isVisible('#unkeep'), false);
+  // stages in both
+  const named = (late, names) => names.map(([c, s]) => `; stage @cycle=${c}: ${s}\n`).join('') + later(late);
+  await go(named(5, [[5, 'Read'], [12, 'Add']]));
+  assert.equal(await page.isVisible('#no-stage-changes'), true);
+  await go(named(0, [[0, 'Read'], [7, 'Add']]));
+  assert.deepEqual(await page.$$eval('#stage-changes tr', r => r.map(x => [...x.cells].slice(0, 4).map(c => c.textContent))), [['Before the first stage', '5', '–', '−5'], ['Read', '7', '7', '0'], ['Add', '10', '10', '0']]);
+});
+
 test('an edited program gives another result, and the keyboard runs it', async t => {
   const page = await open(t);
   await page.click('#run');
@@ -987,6 +1042,9 @@ test('it fits a phone, in the dark too', async t => {
   await says(page, '2 problems');
   const [content, view] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert(content <= view, `${content} px wide in ${view}`);
+  // every tab is in view, with room for its name
+  const tight = await page.$$eval('#output [role=tab]:not([hidden])', tabs => tabs.filter(t => t.scrollWidth > t.clientWidth || t.getBoundingClientRect().right > innerWidth).map(t => t.textContent));
+  assert.deepEqual(tight, []);
   await page.click('#tab-schedule');
   await shot(page, '7-phone', { fullPage: true });
 });

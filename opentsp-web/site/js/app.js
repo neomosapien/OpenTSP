@@ -1,6 +1,7 @@
 // The page: it holds a program and its data sheet, asks the simulator to check and run them, shows any cycle of the run on
 // the chip, and lists results, problems and the schedule.
 import { Chip } from './chip.js';
+import { ComparePanel } from './compare.js';
 import { Editor } from './editor.js';
 import { Causes, Forms, general, mistake, spoken } from './explain.js';
 import { NONE, Recording, lowerBound } from './recording.js';
@@ -109,6 +110,7 @@ function select(tab) {
   }
   if (tab.id === 'tab-usage') usage.draw();
   if (tab.id === 'tab-memory') memory.draw();
+  if (tab.id === 'tab-compare') comparison.draw();
   if (tab.id === 'tab-schedule') {
     timeline.appear();
     $('pane-schedule').scrollIntoView({ block: 'nearest' });
@@ -392,7 +394,7 @@ const n = x => x.toLocaleString('en');
 /** The parts that show the last run are dimmed while they do not belong to the text. */
 function outdated() {
   fresh = false;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
   editors.program.executing(new Set());
 }
 
@@ -448,6 +450,7 @@ function forget() {
   showStages();
   usage.show(null);
   memory.show(null);
+  comparison.show(null);
 }
 const CONTROLS = ['back', 'play', 'next', 'cycle', 'scrub', 'speed', 'values'];
 
@@ -457,7 +460,7 @@ function showRun(summary, tables, named) {
   picked = chip.picked = null;
   outdated();
   fresh = true;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.remove('stale');
   for (const id of CONTROLS) $(id).disabled = false;
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
@@ -468,6 +471,7 @@ function showRun(summary, tables, named) {
   showStages();
   usage.show(recording);
   memory.show(recording);
+  comparison.show(recording, { title: called(), file: title, example, ...request() });
   $('scrub').max = $('cycle').max = recording.last;
   $('of').textContent = `of ${n(recording.last)}`;
   // a problem is shown where it happens; a run without one plays
@@ -586,6 +590,17 @@ const jump = t => {
   goto(t);
 };
 const usage = new UsagePanel(jump);
+/** What to call the program in the editors. */
+function called() {
+  const name = catalogue.find(x => x.id === example?.id)?.title ?? title;
+  return story || same(example ?? kept, request()) ? name : `${name}, edited`;
+}
+const comparison = new ComparePanel(run => {
+  load(run, run.file);
+  ({ example } = run);
+  $('example').value = '';
+  clearAddress();
+});
 const memory = new MemoryPanel({ jump, line: l => showLine('program', l), tip });
 
 function pause() {

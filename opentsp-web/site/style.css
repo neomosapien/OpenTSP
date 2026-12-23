@@ -111,11 +111,11 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 #hints { margin: 0 0 10px; padding: 8px 12px 8px 32px; border-radius: 10px; background: var(--panel); }
 .lesson-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 7px 8px; border-bottom: 1px solid var(--line); flex: none; }
-.tabs button { border: 0; min-height: 32px; background: none; color: var(--soft); white-space: nowrap; }
+.tabs button { flex: none; border: 0; min-height: 32px; background: none; color: var(--soft); white-space: nowrap; }
 .tabs button:hover { color: var(--ink); }
 .tabs b { color: var(--signal); }
 .tabs [aria-selected=true] { background: var(--panel); color: var(--ink); font-weight: 600; }
-.right .tabs { margin-top: 14px; padding-inline: 0; }
+.right .tabs { margin-top: 14px; padding-inline: 0; flex-wrap: wrap; }
 .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .note { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .note p { margin: 0 0 4px; }
@@ -216,6 +216,23 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 .words .contents { width: 60%; font: 13px/1.6 var(--mono); }
 .words .now { box-shadow: inset 3px 0 var(--signal); }
 .words .whole td { white-space: normal; }
+#compared { margin: 4px 0 10px; }
+#verdict { margin: 14px 0 10px; font-size: 19px; font-weight: 600; }
+#lengths { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 12px; align-items: center; font-size: 13px; }
+#lengths .number { text-align: end; font-variant-numeric: tabular-nums; }
+#lengths .strip { margin: 0; }
+#lengths .strip > div { cursor: default; }
+#lengths .strip > div:hover { background: var(--line); }
+#remarks { margin: 12px 0; padding-inline-start: 18px; }
+#remarks .bad { color: var(--signal); }
+.changes { max-width: 860px; }
+.figures { max-width: 520px; }
+.changes tbody th { color: var(--ink); font-weight: 400; }
+.changes .number { width: 90px; }
+.pair i { height: 6px; }
+.pair i + i { margin-top: 2px; }
+.k-before, .totals .k-before { background: var(--wait); }
+.changes .legend { margin: 0; }
 .heat { border-collapse: separate; border-spacing: 2px; font-size: 13px; }
 .heat th { text-align: start; color: var(--soft); padding: 3px 12px 3px 0; }
 .heat .number { text-align: end; font-variant-numeric: tabular-nums; padding: 5px 9px; min-width: 62px; }
