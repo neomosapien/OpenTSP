@@ -161,11 +161,14 @@ test('the model writes a story, word by word and by itself', { skip: !existsSync
   const told = await page.evaluate(() => window.told);
   await page.click('#run');
   await chosen(told + 2);
-  await page.click('#run');
+  // a jump to a cycle holds it too, or the next word would take the run away
+  await page.fill('#cycle', '900');
+  await page.press('#cycle', 'Enter');
   await says(page, 'Stopped');
   const held = await tale();
   await page.waitForTimeout(1500);
   assert.equal(await tale(), held);
+  assert.equal(await page.inputValue('#cycle'), '900');
   await page.click('#run');
   await page.waitForFunction(s => document.getElementById('tale').textContent.length > s.length, held);
   assert((await tale()).startsWith(held));
@@ -343,6 +346,50 @@ test('the utilization of the units, for the run and for a part of it', async t =
   assert.equal(await page.$eval('#pane-usage', p => p.classList.contains('stale')), true);
   await page.click('#run');
   await page.waitForFunction(() => /^17 cycles/.test(document.getElementById('usage-sum').textContent));
+});
+
+test('the memory after any cycle, and who wrote it', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  await page.click('#tab-memory');
+  const sum = () => page.textContent('#memory-sum');
+  const rows = () => page.$$eval('#words tr', r => r.map(x => [...x.cells].map(c => c.textContent)));
+  assert.equal(await sum(), 'After cycle 0: 2 words in use, 0 of them written by the program');
+  assert.equal(await page.$eval('#memory-slice', s => s.selectedOptions[0].textContent), 'MEM[4]');
+  assert.deepEqual(await rows(), [['0x10', 'x', '0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15', 'before the run']]);
+  assert.equal(await page.isDisabled('#memory-next'), true);
+  // the slice of the sum is empty until the program writes it
+  await page.selectOption('#memory-slice', '44');
+  assert.equal(await page.textContent('#memory-range'), 'MEM[44] is empty');
+  await page.click('#memory-next');
+  const when = await page.inputValue('#cycle');
+  assert.equal(await sum(), `After cycle ${when}: 3 words in use, 1 of them written by the program`);
+  const line = (await page.inputValue('#source')).split('\n').findIndex(l => l.includes('write 0x9')) + 1;
+  assert.deepEqual(await rows(), [['0x9', '', '100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115', `cycle ${when}, line ${line}`]]);
+  assert.equal(await page.locator('#words tr.now').count(), 1);
+  await page.click('#words .fold');
+  assert.equal(await page.locator('#words .lanes span').count(), 16);
+  assert.match(await page.textContent('#words .whole p'), new RegExp(`^The only write to MEM\\[44\\] 0x9: cycle ${when}, line ${line}\\.$`));
+  // as 16 bits the word above it is the one of an empty slice, which is zero
+  await page.selectOption('#memory-type', 'u16');
+  assert.match((await rows())[0][2], /^100 101 102 /);
+  assert.equal(await page.textContent('#memory-range'), 'MEM[44] to MEM[45]: words 1 to 1 of 1 in use');
+  await shot(page, '9-memory');
+  // one cycle earlier it is not there yet
+  await page.click('#back');
+  assert.equal(await page.textContent('#memory-range'), 'MEM[44] to MEM[45] is empty');
+  // a place in the map leads to its slice
+  await page.locator('#memory-map').scrollIntoViewIfNeeded();
+  const box = await page.locator('#memory-map').boundingBox();
+  const step = (box.width - 14) / 88;
+  // the small chip has 256 words in a slice, four to a row of the map
+  const y = box.y + (8.5 * (box.height - 18)) / 64;
+  await page.mouse.move(box.x + 5.5 * step, y);
+  assert.equal(await page.textContent('#tip'), 'MEM[5], 0x20 to 0x23\n1 word in use');
+  await page.mouse.click(box.x + 5.5 * step, y);
+  await page.selectOption('#memory-type', 'i8');
+  assert.deepEqual((await rows()).map(r => r.slice(0, 2)), [['0x20', 'y']]);
 });
 
 test('an edited program gives another result, and the keyboard runs it', async t => {

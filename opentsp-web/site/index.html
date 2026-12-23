@@ -142,6 +142,7 @@
         <button role="tab" id="tab-problems" aria-controls="pane-problems" aria-selected="false" tabindex="-1">Problems</button>
         <button role="tab" id="tab-stages" aria-controls="pane-stages" aria-selected="false" tabindex="-1" hidden>Stages</button>
         <button role="tab" id="tab-usage" aria-controls="pane-usage" aria-selected="false" tabindex="-1">Utilization</button>
+        <button role="tab" id="tab-memory" aria-controls="pane-memory" aria-selected="false" tabindex="-1">Memory</button>
         <button role="tab" id="tab-schedule" aria-controls="pane-schedule" aria-selected="false" tabindex="-1">Schedule</button>
       </div>
       <div class="panel" role="tabpanel" id="pane-results" aria-labelledby="tab-results"></div>
@@ -164,6 +165,24 @@
             <div class="scroll" tabindex="0" role="group" aria-label="Share of the cycles at work, by stage and unit"><table class="heat" id="by-stage"></table></div>
             <p class="legend">The share of a stage’s cycles in which the unit is at work. The stronger the shade, the more.</p>
           </div>
+        </div>
+      </div>
+      <div class="panel" role="tabpanel" id="pane-memory" aria-labelledby="tab-memory" hidden>
+        <p class="quiet" id="no-memory">Run the program to see what its memory holds.</p>
+        <div id="has-memory" hidden>
+          <p id="memory-sum"></p>
+          <div class="memory-map"><canvas id="memory-map" role="img" aria-label="Map of the memory: a column for every slice, with address 0 at the top. The list below says the same in words."></canvas></div>
+          <p class="legend">A column for every slice, address 0 at the top: <i class="k-loaded"></i> loaded before the run, <i class="k-written"></i> written by the program, <i class="k-writing"></i> written in this cycle. Select a place to see its words.</p>
+          <div class="bar memory-bar">
+            <label>Slice <select id="memory-slice"></select></label>
+            <label>as <select id="memory-type"></select></label>
+            <button id="memory-next">Next write here</button>
+          </div>
+          <div class="bar memory-bar"><p id="memory-range"></p><button id="memory-back" aria-label="Words at lower addresses" title="Lower addresses">◀</button><button id="memory-on" aria-label="Words at higher addresses" title="Higher addresses">▶</button></div>
+          <div class="scroll" tabindex="0" role="group" aria-label="Words of the slice">
+            <table class="totals words"><thead><tr><th scope="col">Address</th><th scope="col">Name</th><th scope="col">Contents</th><th scope="col">Written</th></tr></thead><tbody id="words"></tbody></table>
+          </div>
+          <p class="legend">A word has one byte for every lane. A 16-bit or 32-bit value has its bytes at the same address of two or four neighboring slices, which are then read together. A word that nobody wrote is zero and is not listed.</p>
         </div>
       </div>
       <div class="panel" role="tabpanel" id="pane-schedule" aria-labelledby="tab-schedule" hidden>

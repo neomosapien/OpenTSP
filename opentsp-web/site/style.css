@@ -204,6 +204,18 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 .meter { height: 6px; background: var(--line); border-radius: 0 3px 3px 0; }
 .totals .meter i { height: 6px; border-radius: 0 3px 3px 0; }
 .totals .idle .meter i { min-width: 0; }
+#memory-sum { margin: 4px 0 10px; }
+.memory-map canvas { display: block; width: 100%; height: 280px; cursor: pointer; }
+.k-loaded { background: var(--soft); opacity: .6; }
+.k-written { background: var(--east); }
+.k-writing { background: var(--signal); }
+.memory-bar { flex-wrap: wrap; }
+.memory-bar p { margin: 0; margin-inline-end: auto; }
+.words td, .words th { white-space: nowrap; }
+.words tbody th { font-family: var(--mono); }
+.words .contents { width: 60%; font: 13px/1.6 var(--mono); }
+.words .now { box-shadow: inset 3px 0 var(--signal); }
+.words .whole td { white-space: normal; }
 .heat { border-collapse: separate; border-spacing: 2px; font-size: 13px; }
 .heat th { text-align: start; color: var(--soft); padding: 3px 12px 3px 0; }
 .heat .number { text-align: end; font-variant-numeric: tabular-nums; padding: 5px 9px; min-width: 62px; }

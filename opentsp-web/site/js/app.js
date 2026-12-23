@@ -7,6 +7,7 @@ import { NONE, Recording, lowerBound } from './recording.js';
 import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
 import { Lessons } from './lessons.js';
+import { MemoryPanel } from './memory.js';
 import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
 import { Timeline } from './timeline.js';
@@ -107,6 +108,7 @@ function select(tab) {
     $(t.getAttribute('aria-controls')).hidden = !on;
   }
   if (tab.id === 'tab-usage') usage.draw();
+  if (tab.id === 'tab-memory') memory.draw();
   if (tab.id === 'tab-schedule') {
     timeline.appear();
     $('pane-schedule').scrollIntoView({ block: 'nearest' });
@@ -390,7 +392,7 @@ const n = x => x.toLocaleString('en');
 /** The parts that show the last run are dimmed while they do not belong to the text. */
 function outdated() {
   fresh = false;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
   editors.program.executing(new Set());
 }
 
@@ -445,6 +447,7 @@ function forget() {
   $('has-schedule').hidden = true;
   showStages();
   usage.show(null);
+  memory.show(null);
 }
 const CONTROLS = ['back', 'play', 'next', 'cycle', 'scrub', 'speed', 'values'];
 
@@ -454,7 +457,7 @@ function showRun(summary, tables, named) {
   picked = chip.picked = null;
   outdated();
   fresh = true;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-schedule']) $(id).classList.remove('stale');
   for (const id of CONTROLS) $(id).disabled = false;
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
@@ -464,6 +467,7 @@ function showRun(summary, tables, named) {
   timeline.show(recording);
   showStages();
   usage.show(recording);
+  memory.show(recording);
   $('scrub').max = $('cycle').max = recording.last;
   $('of').textContent = `of ${n(recording.last)}`;
   // a problem is shown where it happens; a run without one plays
@@ -479,6 +483,7 @@ function goto(t) {
   chip.part = 0;
   chip.draw();
   timeline.goto(cycle);
+  memory.goto(cycle);
   showStage();
   $('scrub').value = cycle;
   if (document.activeElement !== $('cycle')) $('cycle').value = cycle;
@@ -574,11 +579,14 @@ function showStage() {
   $('stage-next').disabled = cycle >= stages.list.at(-1).start;
 }
 
+/** To the cycle a reader asks for. A story that is being written stops: its next word would take the run away. */
 const jump = t => {
+  if (telling) stop();
   pause();
   goto(t);
 };
 const usage = new UsagePanel(jump);
+const memory = new MemoryPanel({ jump, line: l => showLine('program', l), tip });
 
 function pause() {
   const was = playing;
@@ -605,7 +613,10 @@ function play() {
     // a tab that was in the background does not leap
     at += Math.min(0.25, Math.max(0, time - then) / 1000) * speed;
     then = time;
-    if (at >= recording.last) return jump(recording.last);
+    if (at >= recording.last) {
+      pause();
+      return goto(recording.last);
+    }
     playing = requestAnimationFrame(step);
     const whole = Math.floor(at);
     if (whole !== cycle) {
