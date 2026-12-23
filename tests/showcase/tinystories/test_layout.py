@@ -608,48 +608,75 @@ def test_the_unpacked_head_cannot_cover_the_vocabulary():
             L.plan_tinystories(CFG, prof, chunks)
 
 
-def _kernel_accesses(monkeypatch, chunks=4):
-    """(writes, reads) of numeric addresses {(slice, addr)} that the step emitter's kernels issue on the MEM slices of the
-    reduce-and-broadcast scratch (west 0..3, east 44..47); reads of named externs (weights, head rows) are not numeric."""
-    from opentsp_vllm.models.tinystories import emit_step as es
-    from opentsp_tools import profile
+def _kernel_accesses(monkeypatch, build):
+    """{(slice, addr)} of the numeric addresses that the kernels write or read while `build()` emits a program; reads of
+    named externs (weights, head rows) are not numeric."""
     from opentsp_tools.programs.kernels import Builder
-    writes, reads = set(), set()
+    hit = set()
     orig_w, orig_r = Builder.write, Builder.read
 
     def write(self, v, slices, addrs, *a, **kw):
-        writes.update(zip(slices, addrs))
+        hit.update(zip(slices, addrs))
         return orig_w(self, v, slices, addrs, *a, **kw)
 
     def read(self, cycle, slices, addrs, row, stream, *a, **kw):
         if not kw.get("addr_text"):
-            reads.update(zip(slices, addrs))
+            hit.update(zip(slices, addrs))
         return orig_r(self, cycle, slices, addrs, row, stream, *a, **kw)
 
     monkeypatch.setattr(Builder, "write", write)
     monkeypatch.setattr(Builder, "read", read)
-    es.build(profile.load("ref"), 5, head_chunks=chunks)
-    return writes, reads
+    build()
+    return hit
 
 
 def test_every_fixed_kernel_address_lies_in_a_reduce_scratch_region(monkeypatch):
-    """The regions `rbs_*` are derived from nothing but the emitter's own accesses: every numeric word that the kernels
-    write or read on west 0..3 and east 44..47, outside the regions of the plan that the emitter binds by name (the K cache),
-    lies in an `rbs_*` region (so the planner cannot drift from `Block.scratch` and `tree_round` again)."""
-    writes, reads = _kernel_accesses(monkeypatch)
-    plan = L.plan_tinystories(CFG, L.load_profile("ref"), 4)
+    """The regions `rbs_*` are derived from nothing but the accesses of the programs whose totals take the tree rounds (the
+    paged steps): every numeric word that their kernels write or read on west 0..3 and east 44..47, outside the paged K
+    cache, lies in an `rbs_*` region (so the planner cannot drift from `Block.scratch` and `tree_round` again)."""
+    from opentsp_vllm.models.tinystories import emit_step_batch as esb
+    batch = []
+    hit = _kernel_accesses(monkeypatch, lambda: batch.append(esb.emit_step_batch(1, 1, 64, layers=2)))
+    plan = batch[0].plan
     rbs = [r for r in plan.regions if r.name.startswith("rbs_")]
     scratch_slices = set(L.RB_WEST) | set(L.RB_EAST)
-    hits = {(s, a) for s, a in writes | reads if s in scratch_slices and a >= L.RB_BASE and not
-            any(r.name.startswith("kc") and s in r.slices and r.addr <= a < r.addr + r.words for r in plan.regions)}
-    assert len(hits) >= 98 + 98          # 98 words on west 0..3 bank 1 (each of 4 slices) and the east words
+    pool = {(s, a) for r in plan.regions if r.name.startswith("kp") for s in r.slices for a in range(r.addr, r.addr + r.words)}
+    hits = {(s, a) for s, a in hit - pool if s in scratch_slices}
+    assert {s for s, _ in hits} == scratch_slices
     outside = sorted((s, hex(a)) for s, a in hits if not any(s in r.slices and r.addr <= a < r.addr + r.words for r in rbs))
     assert not outside, outside
-    west = {a for s, a in hits if s in L.RB_WEST}
-    assert min(west) == 0x1400 and max(west) == 0x151b                 # the span the region must cover
     # the planted control: a west region of the old size 0x24 leaves addresses outside
     short = [r for r in rbs if r.name != "rbs_w1"] + [Region("rbs_w1", "reserved", L.RB_WEST, 0x24, True, addr=0x1400)]
     assert any(not any(s in r.slices and r.addr <= a < r.addr + r.words for r in short) for s, a in hits if s in L.RB_WEST)
+
+
+@pytest.mark.parametrize("chunks", (4, 100))
+def test_the_steps_own_words_lie_outside_the_plan(monkeypatch, chunks):
+    """The step's totals take one trip to the SXM and use no tree scratch: every numeric word of its kernels is a word that
+    `Flow.addr` handed out, which no region of the plan holds, or lies in a region that the plan gives to it (the K and V
+    rows, the segment maps)."""
+    from opentsp_vllm.models.tinystories import emit_step as es
+    from opentsp_tools import profile
+    from opentsp_tools.programs.kernels.flow import Flow
+    monkeypatch.setattr(es, "MAX_HEAD_CHUNKS", 100)
+    flow, orig = set(), Flow.addr
+
+    def addr(self, hemi, quad, bank):
+        a = orig(self, hemi, quad, bank)
+        flow.update((s, a) for s in L.flow_quad(hemi, self.fold(quad)))
+        return a
+
+    monkeypatch.setattr(Flow, "addr", addr)
+    hit = _kernel_accesses(monkeypatch, lambda: es.build(profile.load("ref"), 5, head_chunks=chunks))
+    prof = L.load_profile("ref")
+    plan = L.plan_tinystories(CFG, prof, chunks)
+    owner = {(s, a): r.name for r in plan.regions for s in r.slices for a in range(r.addr, r.addr + r.words)}
+    assert len(flow) > 6000 and max(a for _, a in flow) < 2 * prof.bank_words
+    assert not flow & set(owner)
+    assert {owner.get(k, "none").rstrip("0123456789") for k in hit - flow} == {"kc", "vc", "kfix"}
+    # the planted control: from `Flow`'s default first word, 0x80, instead of the one past the weights the words would meet them
+    base = min(a for _, a in flow)
+    assert {(s, a - base + 0x80) for s, a in flow} & set(owner)
 
 
 def _serve_kernel_accesses(monkeypatch, serving_program_cases):

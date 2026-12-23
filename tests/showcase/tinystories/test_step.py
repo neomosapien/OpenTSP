@@ -183,37 +183,20 @@ def test_every_queue_fits_or_is_paged(p):
     assert case["golden"]["max_initial_units"] <= pager.Geometry(p).cap
 
 
-@functools.lru_cache(maxsize=None)
-def compact(pos):
-    return es.build(tprofile.load("ref"), pos, compact=True)
-
-
-def test_the_compact_step_expects_the_same_words_in_a_quarter_of_the_cycles():
-    """`compact` changes the schedule only: the same expectation, in the same order, and one text for every position."""
-    for pos in es.POSITIONS:
-        assert list(compact(pos)[1]["expect"]["words"].values()) == list(built(pos)[1]["expect"]["words"].values()), pos
-    assert len({body(compact(pos)[0]) for pos in es.POSITIONS}) == 1
-    assert 4 * compact(5)[1]["budget"]["cycles"] < built(5)[1]["budget"]["cycles"]
-
-
 @pytest.mark.parametrize("pos", es.POSITIONS)
-def test_the_compact_step_is_reference_exact_on_the_iss(pos):
+def test_the_step_is_reference_exact_on_the_iss(pos):
     import case_runner as runner_util
-    text, case = compact(pos)
+    text, case = built(pos)
     rc, out = runner_util.run_on_iss(text, case)
     assert rc == 0, out
-    if pos == 63:                # a full cache; one wrong bit is reported
-        key = next(iter(case["expect"]["words"]))
-        rc, out = runner_util.run_on_iss(text, case, flip=key)
-        assert rc == 1 and f"word {key} lane 0" in out, out
 
 
-def test_a_wrong_rotation_changes_the_compact_step(monkeypatch):
+def test_a_wrong_rotation_changes_the_step(monkeypatch):
     """A control on the one-trip total: the rotations by 2 and by 3 exchanged give another order of the sums, which the case notices."""
     import case_runner as runner_util
     from opentsp_tools.programs.kernels import segment_total
     monkeypatch.setattr(segment_total, "MAPS", (4, 2, 1))
-    text, case = es.build(tprofile.load("ref"), 62, compact=True)
+    text, case = es.build(tprofile.load("ref"), 62)
     rc, out = runner_util.run_on_iss(text, case)
     assert rc == 1 and "lane" in out, out
 

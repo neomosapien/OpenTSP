@@ -118,10 +118,10 @@ test('the chip profile and the simulation speed are shown', async t => {
   await page.click('#profile summary');
   assert.match(await page.textContent('#profile table'), /20 superlanes of 16.*88 slices of 8,192 words, 320 bytes a word/s);
   await page.click('#run');
-  await says(page, 'Ran 10,558 cycles');
+  await says(page, 'Ran 1,896 cycles');
   const [, ms, speed] = /simulated in (\d+) ms · simulation speed: ([\d,]+) cycles\/s/.exec(await page.textContent('#status'));
   // the two agree within their rounding
-  assert(Math.abs((Number(speed.replaceAll(',', '')) * Number(ms)) / 1000 / 10_558 - 1) < 0.1, `${speed} in ${ms} ms`);
+  assert(Math.abs((Number(speed.replaceAll(',', '')) * Number(ms)) / 1000 / 1_896 - 1) < 0.1, `${speed} in ${ms} ms`);
 });
 
 test('the model writes a story, word by word and by itself', { skip: !existsSync(join(site, 'examples/tinystories.ots')) && 'the site has no story: just web-story-test' }, async t => {
@@ -349,9 +349,10 @@ test('every example runs, and the simulator is not surprised by any', async t =>
   // what the examples about mistakes show
   const special = { late: /2 problems; a result is not/, timing: /4 problems/, banks: /2 problems/, rotate: /1 problem;/, host: /^Ran 312 cycles\w/, refused: /mistake in line 7/ };
   for (const { id } of listed) {
+    const before = await page.inputValue('#source');
     await page.selectOption('#example', id);
-    // the page is ready again once the example is loaded, or names its mistake
-    await page.waitForFunction(() => /^(Ready|The)/.test(document.getElementById('status').textContent));
+    // the page is ready again once the example is loaded, or names its mistake (the one before may have named its own)
+    if (id !== listed[0].id) await page.waitForFunction(s => document.getElementById('source').value !== s && /^(Ready|The)/.test(document.getElementById('status').textContent), before);
     await page.click('#run');
     await page.waitForFunction(() => /^(Ran|The)/.test(document.getElementById('status').textContent));
     assert.match(await page.textContent('#status'), special[id] ?? /^Ran [\d,]+ cycles\. Every result is as expected/, id);
@@ -690,7 +691,7 @@ test('the one-file build runs from disk without a server', async t => {
   await page.selectOption('#example', 'block');
   await says(page, 'Ready');
   await page.click('#run');
-  await says(page, 'Ran 10,558 cycles. Every result is as expected');
+  await says(page, 'Ran 1,896 cycles. Every result is as expected');
   await page.selectOption('#example', 'late');
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
   await link(page);
