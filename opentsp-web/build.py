@@ -114,7 +114,7 @@ def site(out, stories=None):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "story", "lessons", "sim", "editor", "recording", "stages", "die", "chip", "timeline", "app"]
+    order = ["util", "values", "share", "tokens", "story", "lessons", "sim", "editor", "recording", "stages", "die", "chip", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")

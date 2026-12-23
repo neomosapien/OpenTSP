@@ -90,6 +90,11 @@
         </div>
         <ol id="choices" aria-label="The likeliest next tokens"></ol>
       </div>
+      <form id="opening">
+        <label for="begin">Start the story yourself</label>
+        <div><input id="begin" maxlength="400" autocomplete="off" enterkeyhint="go" placeholder="A little dragon wanted a friend. One day" aria-describedby="opening-note"> <button id="opening-go">Write this story</button></div>
+        <p id="opening-note" class="quiet" role="status"></p>
+      </form>
       <p class="quiet"><span id="host"></span> <span id="credit"></span></p>
     </section>
     <div id="view" hidden>

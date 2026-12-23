@@ -70,6 +70,8 @@ let weights = null;
 /** The story of the whole-model example, or null, and whether it goes on by itself. */
 let story = null;
 let telling = false;
+/** Counts the times the story was set going, so that an earlier one knows that it is over. */
+let tellings = 0;
 /** How long the last word of the story took, in milliseconds: the chip shows its run in that time. */
 let pace = 1000;
 /** What the simulator did in this tab. */
@@ -760,7 +762,7 @@ async function open(kind, ...parts) {
   return summary;
 }
 
-async function loadExample(id) {
+async function loadExample(id, still = false) {
   const mine = ++arrival;
   const x = catalogue.find(e => e.id === id);
   if (!x) throw new Error('There is no such example.');
@@ -782,7 +784,10 @@ async function loadExample(id) {
   if (draft && draft !== source) rewrite(draft);
   $('example').value = id;
   // the model writes as soon as it is here
-  if (project.story) queueMicrotask(act(tell));
+  if (project.story) {
+    opening();
+    if (!still) queueMicrotask(act(tell));
+  }
 }
 
 /** Put another version of the program into the editor, as if it were typed. */
@@ -904,11 +909,12 @@ async function openAddress() {
 function showStory() {
   $('story').hidden = !story;
   if (!story) return;
-  const { choices, last, ended, full } = story;
+  const { choices, last, rest, ended, full } = story;
   const own = editors.data.value === story.sheet;
   // the last run was the story's, and nothing was edited since
   const told = own && story.done && (fresh || running);
-  $('tale').replaceChildren(story.text, ...(last ? [el('b', {}, last)] : []));
+  $('tale').replaceChildren(story.text, ...(last ? [el('b', {}, last)] : []), ...(rest ? [el('span', { class: 'rest' }, rest)] : []));
+  $('opening').hidden = !story.writable;
   const widest = choices?.[0].share;
   const percent = x => (x < 0.005 ? '<1%' : `${Math.round(100 * x)}%`);
   $('choices').replaceChildren(
@@ -918,7 +924,7 @@ function showStory() {
   $('word').disabled = running || telling || !told || over;
   $('run').textContent = running || telling ? 'Stop' : 'Run';
   $('tell').disabled = !telling && (running || !own);
-  $('tell').textContent = telling ? 'Stop writing' : over && told ? 'Write it again' : 'Write on';
+  $('tell').textContent = telling ? 'Stop writing' : over && told ? 'Write it again' : story.reading ? 'Read on' : 'Write on';
   const each = `Each run reads one token and scores ${n(story.candidates)} of the ${n(story.vocabulary)} tokens for the next. Then the page does the work of a host: it takes the likeliest one and files its keys and values into the cache, as lines of the data sheet.`;
   $('credit').textContent = story.source ? `The weights are those of ${story.source}, for research use only.` : 'The weights are synthetic: they have the right shapes and no meaning.';
   $('host').textContent =
@@ -928,18 +934,58 @@ function showStory() {
         ? 'The model has ended its story.'
         : full && told
           ? 'The cache of this program is full: it holds 64 tokens.'
+          : story.reading && (told || telling || running)
+            ? `The model reads your opening first: token ${n(story.position + 1)} of ${n(story.opening.length)}, one in every run.${choices ? ` The bars show what it would have written ${story.done ? 'next' : 'in its place'}.` : ''}`
           : told || telling || running
             ? each
             : `Press Run and the model writes on by itself: for every token, all ${story.layers} layers read the last one and score the next.`;
 }
 
-/** Run the model for the token chosen last. */
-function nextWord() {
-  const data = story.next();
+/** Put a data sheet of the story into the editor. The page can make it again, so it does not count as an edit. */
+function put(data) {
   if (same(kept, request())) kept = { ...kept, data };
   editors.data.value = data;
   clearAddress();
+}
+
+/** Run the model for the token chosen last, or for the next one of the opening. */
+function nextWord() {
+  put(story.next());
   return run();
+}
+
+/** Check the opening as it is typed: {tokens} when the model can read it. */
+function opening() {
+  const typed = $('begin').value;
+  const { tokens, unknown } = story.split(typed);
+  const long = tokens.length > story.longest;
+  const wrong = unknown.length > 0 || long;
+  $('opening-note').className = wrong ? 'no' : 'quiet';
+  $('opening-note').textContent = !tokens.length
+    ? `The model knows the words of simple stories in English. It has room for 64 tokens, about 50 words, and your opening counts.`
+    : unknown.length
+      ? `This small model does not know: ${unknown.join(', ')}. Please use other words.`
+      : long
+        ? `That is ${plural(tokens.length, 'token')}, and an opening can have ${story.longest}. Please make it shorter.`
+        : `${plural(tokens.length, 'token')} of 64, so the story can have ${64 - tokens.length + 1} more.`;
+  $('begin').setAttribute('aria-invalid', wrong);
+  $('opening-go').disabled = wrong || !tokens.length;
+  return { tokens: wrong ? [] : tokens };
+}
+
+/** Let the model go on from the reader's opening. */
+async function beginStory() {
+  const { tokens } = opening();
+  if (!tokens.length) return;
+  $('begin').blur(); // the keyboard of a phone makes way for the story
+  telling = false;
+  edition++;
+  sim.stop();
+  busy(false);
+  // edits of the program or the sheet can be had back, as after a choice in the menu
+  if (!same(kept, request())) await arrive(loadExample(catalogue.find(x => x.story).id, true));
+  put(story.begin(tokens));
+  return tell();
 }
 
 /** Write word after word until the story ends, or stop doing so. */
@@ -949,17 +995,22 @@ async function tell() {
     return showStory();
   }
   // at the end of the story, from its beginning
-  if (story.done && (story.ended || story.full)) return arrive(loadExample(catalogue.find(x => x.story).id));
+  if (story.done && (story.ended || story.full)) {
+    if (!story.opening) return arrive(loadExample(catalogue.find(x => x.story).id));
+    put(story.begin(story.opening));
+  }
   const mine = story;
+  const me = ++tellings;
+  const on = () => telling && me === tellings && story === mine;
   telling = true;
   if (!story.done) await run();
   // a stop, an edit, another program or a run that failed ends it
-  while (telling && story === mine && story.done && !story.ended && !story.full) {
+  while (on() && story.done && !story.ended && !story.full) {
     const from = performance.now();
     await nextWord();
     pace = Math.max(600, performance.now() - from);
   }
-  if (story !== mine) return;
+  if (story !== mine || me !== tellings) return;
   telling = false;
   showStory();
 }
@@ -998,6 +1049,11 @@ for (const list of document.querySelectorAll('[role=tablist]')) {
 }
 
 $('word').onclick = act(nextWord);
+$('begin').oninput = opening;
+$('opening').onsubmit = act(e => {
+  e.preventDefault();
+  return beginStory();
+});
 $('tell').onclick = act(tell);
 $('play').onclick = () => (playing ? jump(cycle) : play());
 $('back').onclick = () => jump(cycle - 1);

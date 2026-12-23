@@ -207,6 +207,15 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
 #choices li > :first-child { overflow: hidden; text-overflow: ellipsis; }
 #choices li > :last-child { text-align: end; font-variant-numeric: tabular-nums; }
 #choices i { align-self: center; height: 10px; background: var(--ink); border-radius: 0 4px 4px 0; }
+#opening { margin-top: 14px; }
+#opening label { font-weight: 600; }
+#opening div { display: flex; gap: 6px; margin: 5px 0 4px; }
+#begin { flex: 1; min-height: 36px; padding: 4px 12px; background: var(--paper); border: 1px solid var(--faint); border-radius: 9px; }
+#begin::placeholder { color: var(--soft); opacity: 1; }
+#opening-go { flex: none; }
+#opening-note { margin: 0; font-size: 13px; }
+#opening-note.no { color: var(--signal); }
+#tale .rest { color: var(--soft); }
 #story > .quiet { margin: 12px 0 0; font-size: 13px; }
 .legend { margin: 10px 0; font-size: 13px; color: var(--soft); }
 .legend i { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; font-style: normal; }
@@ -285,5 +294,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(330p
   button, select, #save summary, #lessons button { min-height: 44px; }
   #lessons button { min-width: 44px; }
   .link { min-height: 0; }
+  #opening div { flex-direction: column; }
+  #begin { flex: none; min-height: 44px; font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

@@ -1,6 +1,7 @@
 // The page's own arithmetic: the flow of values, lane types, shared links, highlighting. No browser and no build needed.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Tokenizer, tidy } from '../site/js/tokens.js';
 import { highlight, LANGUAGES } from '../site/js/editor.js';
 import { columns, flowing, lowerBound } from '../site/js/recording.js';
 import { pack, unpack } from '../site/js/share.js';
@@ -107,4 +108,16 @@ test('highlighting keeps the text and escapes it', () => {
 
 test('the ticks of the schedule are round and far enough apart', () => {
   assert.deepEqual([0.2, 1, 1.5, 3, 7, 12, 99, 101].map(tick), [1, 1, 2, 5, 10, 20, 100, 200]);
+});
+
+test('text is joined to tokens in the order of the vocabulary', () => {
+  const t = new Tokenizer(['a', 'b', 'c', ' ', '\xc3', '\xa9', 'bc', 'ab', ' a', 'abc', '\xc3\xa9', 'aa', "'", 's', "'s"]);
+  const ids = text => t.split(text).map(p => p.ids);
+  assert.deepEqual(ids('abcab'), [[9, 7]]); // b and c first, and only then a with them
+  assert.deepEqual(ids('ab a'), [[7], [8]]);
+  assert.deepEqual(ids('aaaaa'), [[11, 11, 0]]);
+  assert.deepEqual(ids("ab's"), [[7], [14]]);
+  assert.deepEqual(ids('\u00e9'), [[10]]);
+  assert.deepEqual(ids(''), []);
+  assert.equal(tidy(' \u201cHi\u201d,\n it\u2019s '), '"Hi", it\'s');
 });

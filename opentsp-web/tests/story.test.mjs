@@ -8,6 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import { Recording } from '../site/js/recording.js';
 import { Stages, parseStages } from '../site/js/stages.js';
 import { Story } from '../site/js/story.js';
+import { Tokenizer } from '../site/js/tokens.js';
 import { Module, config, execute, root, site } from './harness.mjs';
 
 const read = end => readFileSync(join(site, 'examples', `tinystories.${end}`));
@@ -101,4 +102,48 @@ test('the story goes on as the reference tells it', async () => {
   assert(story.read(run(story.sheet.replace(`${slot}\n`, '')).summary.results));
   assert.notEqual(story.choices[0].share, shares.at(-1));
   assert.equal(story.read(run('').summary.results), false);
+});
+
+/** Run `count` steps from the sheet `data`. */
+function tell(story, data, count) {
+  for (let k = 0; k < count; k++) assert(story.read(run(k ? story.next() : data).summary.results));
+}
+
+test('an opening of the reader is read token by token, and the story goes on as the reference tells it', async () => {
+  const { tokens, reference } = host.opening;
+  const story = new Story(host, first);
+  const sheet = story.begin(tokens);
+  assert.equal(story.text, '');
+  tell(story, sheet, tokens.length - 1);
+  assert(story.reading);
+  assert.deepEqual(story.chosen, []);
+  const words = list => String(Buffer.from(list.map(k => host.tokens[k]).join(''), 'latin1'));
+  assert.equal(story.text + story.last + story.rest, words(tokens));
+  tell(story, story.next(), 6);
+  assert.deepEqual(story.chosen, reference.slice(0, 6));
+  assert.equal(story.text + story.last, words(tokens) + words(story.chosen));
+  const last = run(story.sheet, { trace: true });
+  assert((await native(last.input)).equals(last.output));
+
+  // begun again, nothing of the first time is left
+  tell(story, story.begin(tokens), tokens.length);
+  assert.deepEqual(story.chosen, reference.slice(0, 1));
+  // another opening of the same length gives other scores
+  const share = story.choices[0].share;
+  tell(story, story.begin([tokens[1], ...tokens.slice(1)]), tokens.length);
+  assert.notEqual(story.choices[0].share, share);
+});
+
+test('openings are split as the tokenizer of GPT-2 does it', { skip: !host.words.length && 'the synthetic weights have no vocabulary' }, () => {
+  const tokenizer = new Tokenizer(host.words);
+  for (const [text, ids] of JSON.parse(readFileSync(new URL('tokens.json', import.meta.url)))) assert.deepEqual(tokenizer.split(text).flatMap(p => p.ids), ids, text);
+  const story = new Story(host, first);
+  assert.deepEqual(story.split(host.opening.text), { tokens: host.opening.tokens, unknown: [] });
+  // the quotes and spaces of a phone's keyboard
+  assert.deepEqual(story.split('  Tom said, \u201cI\u2019m  sad!\u201d '), story.split('Tom said, "I\'m sad!"'));
+  assert.deepEqual(story.split('A quantum chip met a quantum bird in Japan.').unknown, ['quantum', 'Japan']);
+  assert.deepEqual(story.split('   '), { tokens: [], unknown: [] });
+  // read from its first token, the prompt goes on as it does from the cache that comes with the example
+  tell(story, story.begin(story.split(host.prompt).tokens), 8);
+  assert.deepEqual(story.chosen, host.reference.slice(0, 3));
 });

@@ -1,6 +1,11 @@
 // The host of the whole-model example. One run of the program reads one token and scores the next one; between two runs the
 // host does what stays outside the chip: it takes the likeliest token, looks up its vector and files the keys and values the
 // run wrote into the cache. All of it goes into the data sheet, so every step of the story can be read, changed and saved.
+// An opening of the reader's own is read by the same program, one token a run, before the model goes on from it.
+import { Tokenizer, tidy } from './tokens.js';
+
+/** The slots of the cache that an opening leaves to the story. */
+const ROOM = 16;
 
 const place = ([slice, addr]) => `${slice}:0x${addr.toString(16)}`;
 const unhex = s => Uint8Array.from({ length: s.length / 2 }, (_, k) => parseInt(s.slice(2 * k, 2 * k + 2), 16));
@@ -41,6 +46,12 @@ export class Story {
   /** The cache's lines of the earlier positions, one string per position. */
   #cache;
   #views;
+  /** The first place that was read, and the place whose run chooses the first token. */
+  #from;
+  #start;
+  #tokenizer = null;
+  /** The numbers of the tokens the model has here, by their numbers in the vocabulary. */
+  #known;
 
   /** `host`: the JSON file of `tinystories.py`; `sheet`: the data sheet of the first run. */
   constructor(host, sheet) {
@@ -49,7 +60,9 @@ export class Story {
     this.#positions = halves(host.positions);
     this.sheet = sheet;
     /** The place of the token the next run reads. */
-    this.position = host.position;
+    this.position = this.#from = this.#start = host.position;
+    /** The reader's own opening, as numbers of `host.tokens`, or null. */
+    this.opening = null;
     /** The tokens the model chose, as numbers of `host.tokens`. */
     this.chosen = [];
     /** The likeliest tokens of the last run, or null before it. */
@@ -75,12 +88,52 @@ export class Story {
     return new TextDecoder().decode(Uint8Array.from(tokens.map(t => this.#host.tokens[t]).join(''), c => c.charCodeAt(0)));
   }
 
-  /** The text up to the last token chosen, and that token. */
+  /** Whether readers can write openings: the made-up weights of the tests come without a vocabulary. */
+  get writable() {
+    return this.#host.words.length > 0;
+  }
+
+  /** How many tokens an opening can have. */
+  get longest() {
+    return this.#host.slots - ROOM;
+  }
+
+  /** What an opening consists of: its tokens as numbers of `host.tokens`, and the words the model does not have. */
+  split(text) {
+    this.#tokenizer ??= new Tokenizer(this.#host.words);
+    this.#known ??= new Map(this.#host.ids.map((id, k) => [id, k]));
+    const pieces = this.#tokenizer.split(tidy(text));
+    const unknown = pieces.filter(p => !p.ids.every(id => this.#known.has(id))).map(p => p.text.trim());
+    return { tokens: pieces.flatMap(p => p.ids.map(id => this.#known.get(id))), unknown: [...new Set(unknown)] };
+  }
+
+  /** Start over with an opening: the data sheet of its first token. */
+  begin(tokens) {
+    this.opening = tokens;
+    this.#from = 0;
+    this.#start = tokens.length - 1;
+    this.#cache = [''];
+    this.chosen = [];
+    this.choices = null;
+    return this.#write(0);
+  }
+
+  /** The tokens of an opening are still being read. */
+  get reading() {
+    return this.opening !== null && !this.chosen.length;
+  }
+
+  /** The text up to the token chosen last, or read, then that token, and what is still to be read. */
   get text() {
-    return this.#host.prompt + this.#words(this.chosen.slice(0, -1));
+    if (this.reading) return this.#words(this.opening.slice(0, this.position));
+    return (this.opening ? this.#words(this.opening) : this.#host.prompt) + this.#words(this.chosen.slice(0, -1));
   }
   get last() {
+    if (this.reading) return this.#words([this.opening[this.position]]);
     return this.chosen.length ? this.#words(this.chosen.slice(-1)) : '';
+  }
+  get rest() {
+    return this.reading ? this.#words(this.opening.slice(this.position + 1)) : '';
   }
 
   get ended() {
@@ -104,7 +157,7 @@ export class Story {
       .sort((a, b) => scores[b] - scores[a] || a - b)
       .slice(0, 5)
       .map(k => ({ text: this.#words([k]), share: Math.exp(scores[k] - scores[best]) / total }));
-    this.chosen[this.position - this.#host.position] = best;
+    if (this.position >= this.#start) this.chosen[this.position - this.#start] = best;
     // the program leaves the key and the value of its token in the last slot of the cache
     const { slots, hidden, keys, values } = this.#host;
     const last = slots - 1;
@@ -116,16 +169,20 @@ export class Story {
       for (const at of keys[l]) lines += line([at[0] - 2 * ((last % 8) - (p % 8)), at[1] - (last >> 3) + (p >> 3)], at);
       for (const at of values[l]) lines += line([at[0], at[1] - last + p], at);
     }
-    this.#cache[p - this.#host.position + 1] = lines;
+    this.#cache[p - this.#from + 1] = lines;
     this.done = true;
     return true;
   }
 
-  /** Go on to the token chosen last: the data sheet of its run. */
+  /** Go on to the next token of the opening, or to the one chosen last: the data sheet of its run. */
   next() {
+    return this.#write(this.position + 1);
+  }
+
+  #write(p) {
     const { hidden, slots, x, mask } = this.#host;
-    const token = this.chosen.at(-1);
-    const p = ++this.position;
+    const token = p <= this.#start ? this.opening[p] : this.chosen.at(-1);
+    this.position = p;
     this.done = false;
     this.sheet =
       `; Position ${p}: the token ${JSON.stringify(this.#words([token]))}, after ${JSON.stringify(this.text)}\n` +
@@ -135,7 +192,7 @@ export class Story {
       `; which slots of the cache count: the ${p} earlier tokens and, in the last slot, this one\n` +
       vector(mask, Array.from({ length: slots }, (_, k) => (k < p || k === slots - 1 ? 0 : -Infinity))) +
       '; the cache: the keys and values the earlier runs wrote\n' +
-      this.#cache.slice(0, p - this.#host.position + 1).join('') +
+      this.#cache.slice(0, p - this.#from + 1).join('') +
       this.#views;
     return this.sheet;
   }

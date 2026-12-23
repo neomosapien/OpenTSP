@@ -44,6 +44,9 @@ PROFILE = "ref"
 POSITION = len(PROMPT_IDS) - 1            # the first run reads the last token of the prompt
 CHUNK, CHUNKS = emit_step.CHUNK, emit_step.MAX_HEAD_CHUNKS
 END = "<|endoftext|>"
+# an opening for the tests, and its ids as the tokenizers package makes them from the files of GPT-2
+OPENING = "A little dragon wanted a friend. One day"
+OPENING_IDS = (32, 1310, 10441, 2227, 257, 1545, 13, 1881, 1110)
 # the tensors a host rewrites for every token: the vector, the mask, the keys and the values
 INPUTS = ("x0p", "maskp", "kc", "vc")
 
@@ -101,13 +104,13 @@ def learned(wte, count):
     return np.sort(np.argsort(-distance, kind="stable")[:count])
 
 
-def story(w, ids):
-    """The tokens the reference chooses after the prompt, as indices of `ids`, and the first position where the whole vocabulary has a
+def story(w, ids, prompt):
+    """The tokens the reference chooses after the ids of `prompt`, as indices of `ids`, and the first position where the whole vocabulary has a
     likelier one (None: nowhere)."""
-    cache, tokens, chosen, other = reference.HostKV(CFG), list(PROMPT_IDS), [], None
+    cache, tokens, chosen, other = reference.HostKV(CFG), list(prompt), [], None
     for pos in range(CFG.slots):
         hidden = reference.decode_step(w, cache, tokens[pos], pos, logits=False).hidden
-        if pos < POSITION:
+        if pos < len(prompt) - 1:
             continue
         logits = emit_step.head_logits(w, hidden)
         k = int(np.argmax(logits[ids]))
@@ -180,7 +183,10 @@ def make(w, names, source, out):
         view(f"logits{c}", "f32", None if c else f"the score of each token, {CHUNK} at a time")
     assert next(places, None) is None
 
-    chosen, other = story(w, ids)
+    chosen, other = story(w, ids, PROMPT_IDS)
+    # the same for an opening that a reader could type; the made-up weights know other tokens
+    place = {int(i): k for k, i in enumerate(ids)}
+    opening = OPENING_IDS if all(i in place for i in OPENING_IDS) else [int(i) for i in ids[:: len(ids) // len(OPENING_IDS)][: len(OPENING_IDS)]]
     assert int(np.argmax(np.concatenate([v[3][:CHUNK] for v in views[-CHUNKS:]]))) == chosen[0]
 
     host = {
@@ -193,6 +199,9 @@ def make(w, names, source, out):
         "vocabulary": CFG.vocab,
         "tokens": [names.get(int(i), f" [{i}]") for i in ids],
         "end": END,
+        # for the openings that readers type: the vocabulary in the order of its ids, and the ids of `tokens`
+        "words": [names[i] for i in range(CFG.vocab)] if names else [],
+        "ids": [int(i) for i in ids],
         # little-endian f16, one row per token and one per position
         "embedding": base64.b64encode(inp.w.wte.astype("<f2").tobytes()).decode(),
         "positions": base64.b64encode(w.wpe[: CFG.slots].astype("<f2").tobytes()).decode(),
@@ -206,6 +215,7 @@ def make(w, names, source, out):
         "rows": CHUNK,
         # what the numerical reference writes, as indices of `tokens`: for tests
         "reference": chosen,
+        "opening": {"text": OPENING if names else None, "tokens": [place[i] for i in opening], "reference": story(w, ids, opening)[0]},
     }
     package = refasm.load().write_weights(PROFILE, [(n, None, words) for n, words in tensors.items() if n not in inputs])
     title = f'After "{PROMPT}": what the model needs to choose the next token, and what every layer must give.'

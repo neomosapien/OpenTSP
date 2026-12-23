@@ -182,6 +182,44 @@ test('the model writes a story, word by word and by itself', { skip: !existsSync
   assert.equal(await page.isDisabled('#tell'), true);
 });
 
+test('the reader begins the story', { skip: !existsSync(join(site, 'examples/tinystories.ots')) && 'the site has no story: just web-story-test' }, async t => {
+  const page = await open(t, {}, base, '#example=tinystories');
+  page.setDefaultTimeout(20_000);
+  await page.waitForFunction(() => document.querySelectorAll('#choices li').length === 5);
+  if (await page.isHidden('#opening')) return; // synthetic weights have no vocabulary to type in
+  const note = () => page.textContent('#opening-note');
+  assert.equal(await page.isDisabled('#opening-go'), true);
+  await page.fill('#begin', 'A quantum chip');
+  assert.match(await note(), /does not know: quantum\. Please/);
+  assert.equal(await page.isDisabled('#opening-go'), true);
+  await page.fill('#begin', 'very '.repeat(60));
+  assert.match(await note(), /^That is 60 tokens, and an opening can have 48/);
+  await page.fill('#begin', 'A little dragon wanted a friend. One day');
+  assert.match(await note(), /^9 tokens of 64/);
+  // while the other story is being written
+  await page.press('#begin', 'Enter');
+  await page.waitForFunction(() => /token [3-7] of 9/.test(document.getElementById('host').textContent));
+  assert.equal(await page.textContent('#tale'), 'A little dragon wanted a friend. One day');
+  await shot(page, '8-opening');
+  await page.waitForFunction(() => document.getElementById('tale').textContent.length > 50);
+  assert.match(await page.textContent('#tale'), /^A little dragon wanted a friend\. One day, the/);
+  // Stop holds the only writer there is, although two were set going
+  await page.fill('#begin', 'The cat');
+  await page.click('#opening-go');
+  await page.waitForFunction(() => /^The cat ?\S+/.test(document.getElementById('tale').textContent));
+  await page.click('#tell');
+  await page.waitForFunction(() => !document.getElementById('word').disabled);
+  const held = await page.textContent('#tale');
+  await page.waitForTimeout(1200);
+  assert.equal(await page.textContent('#tale'), held);
+  // an edited data sheet can be had back
+  await page.click('#tab-data');
+  await page.fill('#sheet', '; mine');
+  await page.click('#opening-go');
+  await page.waitForFunction(() => /^The cat ?\S+/.test(document.getElementById('tale').textContent) && document.getElementById('sheet').value !== '; mine');
+  assert.match(await page.textContent('#notice'), /replaced/);
+});
+
 test('a large weight package stays a file beside the sheet', async t => {
   const page = await open(t);
   // words of sevens in the format of the packer: a header, then the words

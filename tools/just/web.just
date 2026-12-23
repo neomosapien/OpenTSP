@@ -28,4 +28,4 @@ web-story-test:
     "$PYTHON" opentsp-web/build.py --tinystories target/tinystories
     cargo build --release -p tsp-iss
     node --test opentsp-web/tests/story.test.mjs
-    node --test --test-name-pattern "writes a story" opentsp-web/tests/page.test.mjs
+    node --test --test-name-pattern "writes a story|begins the story" opentsp-web/tests/page.test.mjs
