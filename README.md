@@ -25,6 +25,14 @@ The 2020 paper introduces the functionally sliced processor. The 2022 paper desc
 - Dennis Abts et al., [*Think Fast: A Tensor Streaming Processor (TSP) for Accelerating Deep Learning Workloads*](https://doi.org/10.1109/ISCA45697.2020.00023), ISCA 2020.
 - Dennis Abts, Garrin Kimmell, Andrew Ling, et al., [*A Software-defined Tensor Streaming Multiprocessor for Large-scale Machine Learning*](https://doi.org/10.1145/3470496.3527405), ISCA 2022.
 
+## Browser playground
+
+Write a program, run it and watch every cycle on the chip, all in a browser tab. The page runs the Rust simulator compiled to WebAssembly, so nothing is sent to a server. Here an eight-layer TinyStories GPT-2 goes on with a story from an opening typed by the reader, at one simulator run of 16,057 cycles per token.
+
+[![The playground in a browser: an opening is typed, the model writes the story on, and the chip lights up where it works](docs/media/tinystories-playground.gif)](opentsp-web/README.md)
+
+The screencast plays at its original speed. [Build and use the playground](opentsp-web/README.md). The TinyStories weights are not in this repository; the guide says [how to add them](opentsp-web/README.md#whole-model-example).
+
 ## Four-chip GPT-2 demo
 
 Bringing a TSP into a modern inference engine is an open design problem in its own right. Engines like vLLM admit requests and allocate KV-cache pages at runtime, while TSP programs schedule computation and data movement in advance. How can the two work together to keep chips busy as requests arrive, reuse cached prefixes, and share a pipeline? OpenTSP takes a first step with a working vLLM bridge for GPT-2 small. vLLM manages requests, KV-cache allocation, and token sampling, while compiled TSP programs execute the transformer and vocabulary projection across four simulated chips. [Four-chip design](docs/gpt2-four-chip-design.md)

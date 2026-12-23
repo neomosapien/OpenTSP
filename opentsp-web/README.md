@@ -2,6 +2,10 @@
 
 The playground runs OpenTSP programs in a browser tab. The page assembles `.ots` text and executes it on the Rust [instruction-set simulator](../opentsp-iss/README.md), compiled to WebAssembly: every cycle is worked out on the reader's own machine, and the bar at the top of the page says so and counts the cycles. It then lists the results and the problems, each at its source line, and shows any cycle of the run on a floorplan of the chip. The site is a directory of static files. Programs and data stay in the browser: there is no server part, and the page stores nothing.
 
+![The playground with the TinyStories example: an opening is typed, the model writes the story on, and the chip lights up where it works](../docs/media/tinystories-playground.gif)
+
+The screencast shows the [whole-model example](#whole-model-example) at its original speed.
+
 ## Build and serve
 
 Install the [shared prerequisites](../docs/installation.md) and the WebAssembly target of the active Rust toolchain. From the repository root:
