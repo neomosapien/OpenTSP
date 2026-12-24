@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { Module, execute, root, site } from './harness.mjs';
 
 const engine = createRequire(import.meta.url)('playwright')[process.env.OPENTSP_BROWSER ?? 'chromium'];
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const TYPES = { '.svg': 'image/svg+xml', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 const shots = process.env.OPENTSP_SHOTS;
 
 /** Nested loops of 65,535 reads: some seconds until the cycle budget ends them. */
