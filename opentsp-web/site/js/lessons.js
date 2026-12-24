@@ -114,7 +114,7 @@ export class Lessons {
   draw() {
     const x = this.current;
     $('lesson').hidden = !x;
-    document.querySelector('.left').classList.toggle('teaching', Boolean(x));
+    document.body.classList.toggle('taught', Boolean(x));
     if (!x) return;
     const at = this.list.indexOf(x);
     const shown = this.#hints.get(x.id) ?? 0;

@@ -109,6 +109,14 @@ export class Recording {
     return Array.from({ length: to - from }, (_, k) => from + k);
   }
 
+  /** The indices of the instructions of the last cycle before `t` in which a line of the program executed. */
+  before(t) {
+    const { cycle, line } = this.exec;
+    let k = lowerBound(cycle, t) - 1;
+    while (k >= 0 && line[k] === NONE) k--;
+    return k < 0 ? [] : this.executing(cycle[k]);
+  }
+
   /** The waits that go on in cycle `t`, as queue -> reason. */
   waiting(t) {
     const out = new Map();

@@ -52,6 +52,27 @@ after(async () => {
   server?.close();
 });
 
+/** Open the panel `name` over the chip, and wait until it stands still. */
+const panel = (page, name) =>
+  page.evaluate(async name => {
+    document.querySelector(`[data-panel=${name}][aria-expanded=false]`)?.click();
+    await Promise.all(document.getElementById(`panel-${name}`).getAnimations().map(a => a.finished));
+  }, name);
+/** What a page or a locator does with a part of the page, and what it says about it. */
+const USES = ['click', 'fill', 'focus', 'hover', 'press', 'selectOption', 'boundingBox', 'isVisible', 'isHidden', 'waitForSelector', 'scrollIntoViewIfNeeded'];
+/** Let `target` open the panel that holds a part of the page before it uses the part, as a reader does. */
+function reaching(page, target, find) {
+  for (const use of USES.filter(u => typeof target[u] === 'function')) {
+    const plain = target[use].bind(target);
+    target[use] = async (...words) => {
+      const [holder] = await find(words[0]).evaluateAll(all => all.slice(0, 1).map(e => e.closest('.sheet')?.id.slice('panel-'.length)));
+      if (holder) await panel(page, holder);
+      return plain(...words);
+    };
+  }
+  return target;
+}
+
 /** A fresh page, ready to run. Any script error or request to another place fails the test that opened it. */
 async function open(t, options = {}, url = base, fragment = '') {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
@@ -67,6 +88,9 @@ async function open(t, options = {}, url = base, fragment = '') {
     await context.close();
     assert.deepEqual(errors, []);
   });
+  const locator = page.locator.bind(page);
+  page.locator = (...words) => reaching(page, locator(...words), () => locator(...words));
+  reaching(page, page, sel => locator(sel));
   await page.goto(url + fragment);
   await page.waitForFunction(() => !document.getElementById('run').disabled);
   return page;
@@ -277,7 +301,7 @@ test('the stages a program names are a map of its run', async t => {
   const at = async () => [Number(await page.inputValue('#cycle')), await page.$eval('#stage', s => s.selectedOptions[0].textContent)];
   await page.selectOption('#stage', '1');
   assert.deepEqual(await at(), [add, 'Work / Add']);
-  assert.equal(await page.textContent('#stages .now'), 'Add');
+  assert.equal(await page.textContent('#groups .now'), 'Work');
   await page.click('#stage-next');
   assert.deepEqual(await at(), [starts[2], 'Store']);
   assert.equal(await page.isDisabled('#stage-next'), true);
@@ -615,8 +639,8 @@ const scrub = (page, t) =>
 const spot = async (page, row, stream, r) => {
   await page.locator('#chip').scrollIntoViewIfNeeded();
   const b = await page.locator('#chip').boundingBox();
-  const lane = (b.height - 182) / 64;
-  return [b.x + 34 + (r + 0.5) * ((b.width - 50) / 45), b.y + 136 + row * (32 * lane + 24) + (stream + 0.5) * lane];
+  const lane = (b.height - 112) / 64;
+  return [b.x + (r + 0.5) * (b.width / 45), b.y + 90 + row * (32 * lane + 16) + (stream + 0.5) * lane];
 };
 
 test('the cycles of a run: buttons, slider, number and play', async t => {
@@ -658,12 +682,12 @@ test('a run plays by itself, and an edit stops and dims it', async t => {
   await edit(page, 'add.i8', 'sub.i8');
   assert.equal(await page.textContent('#play'), 'Play');
   assert.notEqual(await page.textContent('#values'), 'pause to choose');
-  assert.match(await page.getAttribute('#view', 'class'), /stale/);
+  assert.match(await page.getAttribute('#theater', 'class'), /stale/);
   assert.equal(await page.locator('#pane-ots .line.now').count(), 0);
   await page.selectOption('#example', 'chain');
   await says(page, 'Ready');
   assert.equal(await page.isDisabled('#play'), true);
-  assert.equal((await page.getAttribute('#view', 'class')) ?? '', '');
+  assert.equal((await page.getAttribute('#theater', 'class')) ?? '', '');
 });
 
 test('a value is where the program says it is, and shows its lanes', async t => {
@@ -697,6 +721,7 @@ test('the schedule shows every queue and leads to its cycles', async t => {
   await page.click('#run');
   await says(page, 'Ran 109 cycles');
   // it is drawn to its full width at once, not in the frame after
+  await panel(page, 'results');
   const inFirstFrame = await page.evaluate(() => {
     document.getElementById('tab-schedule').click();
     const canvas = document.getElementById('schedule');
@@ -882,6 +907,7 @@ test('the page says that the simulator runs in it, and counts what it did', asyn
 test('the die is drawn, and a unit lights up where it works', async t => {
   const page = await open(t, { reducedMotion: 'reduce' });
   await page.waitForFunction(() => !document.getElementById('view').hidden);
+  await panel(page, 'chip');
   /** The mean light of a part of the canvas, given in parts of its width and height. */
   const light = (x, y, w, h) =>
     page.$eval(
@@ -1075,4 +1101,143 @@ test('the one-file build runs from disk without a server', async t => {
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
   await link(page);
   assert.match(await notice(page), /works only here/);
+});
+
+test('the program follows its run: the lines that execute are lit and in view', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' }, base, '#example=block');
+  await page.click('#run');
+  await says(page, 'Every result is as expected');
+  /** The lit lines, or those of the cycle that worked last: their numbers, queues and colors, and whether the first is in view. */
+  const lit = kind =>
+    page.evaluate(kind => {
+      const pane = document.querySelector('#pane-ots .editor').getBoundingClientRect();
+      const lines = [...document.querySelectorAll(`#pane-ots .code .${kind}`)];
+      const numbers = [...document.querySelectorAll(`#pane-ots .gutter .${kind}`)].map(e => Number(e.dataset.line));
+      const box = lines[0]?.getBoundingClientRect();
+      const color = e => getComputedStyle(e).getPropertyValue('--unit').trim();
+      return { numbers, units: lines.map(e => [e.textContent.trim().split(':')[0], color(e)]), inView: Boolean(box) && box.top >= pane.top && box.bottom <= pane.bottom };
+    }, kind);
+  /** The same of the list of the cycle. */
+  const listed = () => page.$$eval('#now li:not(.quiet)', all => all.map(e => [e.querySelector('b').textContent, getComputedStyle(e).getPropertyValue('--unit').trim()]));
+  const sorted = list => list.map(String).sort();
+  for (const c of [0, 640, 641, 1300, 1890]) {
+    await scrub(page, c);
+    const now = await lit('now');
+    assert.deepEqual(sorted(now.units), sorted(await listed()), `cycle ${c}`);
+    const shown = now.numbers.length ? now : await lit('past');
+    assert(shown.numbers.length > 0, `nothing lit in cycle ${c}`);
+    assert(shown.inView, `cycle ${c}: line ${shown.numbers[0]} is out of view`);
+  }
+  await scrub(page, 640);
+  assert.deepEqual((await lit('now')).numbers, [2285, 2294, 2295, 2296]);
+  // the reader who scrolls is left alone until the next step in time
+  await page.hover('#source');
+  await page.mouse.wheel(0, -1000000);
+  await page.waitForFunction(() => document.getElementById('source').scrollTop === 0);
+  assert.equal(await page.isVisible('#follow'), true);
+  await page.click('#follow');
+  assert.equal(await page.isVisible('#follow'), false);
+  assert((await lit('now')).inView);
+  await page.hover('#source');
+  await page.mouse.wheel(0, -1000000);
+  await page.waitForFunction(() => document.getElementById('source').scrollTop === 0);
+  await page.click('#next');
+  assert.equal(await page.isVisible('#follow'), false);
+  assert(await page.$eval('#source', e => e.scrollTop > 0));
+  // an edited program is not the one that ran
+  await page.focus('#source');
+  await page.keyboard.type(' ');
+  await says(page, 'Edited since the last run');
+  assert.deepEqual([...(await lit('now')).numbers, ...(await lit('past')).numbers], []);
+});
+
+test('the scene shows the cycle', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  await page.click('#run');
+  await says(page, 'Ran 17 cycles');
+  /** The part of the scene right of the program, as light from 0 to 255 per point. */
+  const scene = async cycle => {
+    await scrub(page, cycle);
+    return page.$eval('#theater', c => {
+      const x = Math.ceil(c.width * 0.45);
+      const { data } = c.getContext('2d').getImageData(x, 0, c.width - x, c.height);
+      return Array.from({ length: data.length / 4 }, (_, k) => Math.max(data[4 * k], data[4 * k + 1], data[4 * k + 2]));
+    });
+  };
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some(r => r.name.endsWith('images/stage.webp') && r.responseEnd));
+  await page.waitForTimeout(300);
+  const [rest, add] = [await scene(16), await scene(9)];
+  const share = list => list.filter(Boolean).length / list.length;
+  assert(share(rest.map(v => v > 40)) > 0.1, 'the chip is not drawn');
+  // the vector unit adds, and two values are at it
+  assert(share(add.map((v, k) => v > rest[k] + 60)) > 0.0005, 'nothing lights up');
+  assert.equal(share((await scene(16)).map((v, k) => v !== rest[k])), 0);
+});
+
+test('a panel opens over the chip, one at a time, and closes with Escape', async t => {
+  const page = await open(t);
+  const opened = () => page.$$eval('.sheet:not([hidden])', all => all.map(e => e.id));
+  assert.equal(await page.locator('#open-story').isVisible(), false); // no story in this example
+  await page.click('[data-panel=chip]');
+  assert.deepEqual(await opened(), ['panel-chip']);
+  await page.click('[data-panel=results]');
+  assert.deepEqual(await opened(), ['panel-results']);
+  // the program stays in reach beside it
+  await page.click('#source');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await opened(), []);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.panel), 'results');
+  // on a phone the program is under it: a line of a problem closes it
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.selectOption('#example', 'late');
+  await says(page, 'Ready');
+  await page.click('#run');
+  await says(page, '2 problems');
+  assert.deepEqual(await opened(), ['panel-results']);
+  await page.click('#problem-list .link >> nth=0');
+  assert.deepEqual(await opened(), []);
+  assert.match(await caretLine(page, '#source'), /^ {2}VXM\[0\]: add\.i8/);
+});
+
+test('an instruction that a queue fetched from memory is listed, and is no line of the program', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' }, base, '#example=pager');
+  await page.click('#run');
+  await says(page, 'Ran ');
+  const fetched = page.locator('#now li', { hasText: 'fetched from memory' });
+  /** Go to the first cycle whose list has a part like `selector`. */
+  const first = selector =>
+    page.$eval('#scrub', (e, selector) => {
+      for (let t = 0; t <= Number(e.max); t++) {
+        e.value = t;
+        e.dispatchEvent(new Event('input'));
+        if (document.querySelector(`#now ${selector}`)) return t;
+      }
+      return null;
+    }, selector);
+  assert.notEqual(await first('li > small'), null, 'no cycle has one');
+  assert.match(await fetched.first().textContent(), /^\w+\[\d+\]/);
+  assert.equal(await fetched.locator('button').count(), 0);
+  // a written instruction leads to its line
+  assert.notEqual(await first('li > button'), null);
+  const words = await page.locator('#now li button').first().textContent();
+  await page.click('#now li button >> nth=0');
+  assert.equal((await caretLine(page, '#source')).trim().split(':')[0], /^[\w.]+(\[\d+\])?/.exec(words.replace(/\](.*)/, ']'))[0]);
+});
+
+test('a jump holds its cycle also when the model writes a story', { skip: !existsSync(join(site, 'examples/tinystories.ots')) && 'the site has no story: just web-story-test' }, async t => {
+  const page = await open(t, {}, base, '#example=tinystories');
+  page.setDefaultTimeout(20_000);
+  // every word is a run that begins to play while the one before may still do so
+  await page.waitForFunction(() => {
+    window.seen ??= new Set();
+    window.seen.add(document.getElementById('tale').textContent);
+    return window.seen.size > 4;
+  });
+  await page.click('#tell');
+  await page.waitForFunction(() => !document.getElementById('word').disabled);
+  await page.selectOption('#speed', '20');
+  await scrub(page, 7000);
+  assert.equal(await page.textContent('#play'), 'Play');
+  await page.waitForTimeout(500);
+  assert.equal(await page.inputValue('#cycle'), '7000');
 });

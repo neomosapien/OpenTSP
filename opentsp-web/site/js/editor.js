@@ -59,7 +59,10 @@ export class Editor {
   #rules;
   #lines = [''];
   #marks = new Map();
-  #now = new Set();
+  /** The lines that execute, as line -> colour, and whether they do so in the cycle shown or did just before it. */
+  #now = new Map();
+  #past = false;
+  #goal = null;
   #char = 8;
 
   constructor(host, { language, label, id }) {
@@ -85,6 +88,14 @@ export class Editor {
       this.onchange();
     });
     this.area.addEventListener('scroll', () => this.draw());
+    this.onscroll = () => {};
+    for (const kind of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+      this.root.addEventListener(kind, e => {
+        if (e.ctrlKey || e.metaKey) return;
+        this.rest();
+        this.onscroll();
+      }, { passive: true });
+    }
     this.gutter.addEventListener('click', e => {
       const n = Number(e.target.closest('[data-line]')?.dataset.line);
       if (n) this.online(n);
@@ -138,11 +149,55 @@ export class Editor {
     this.draw();
   }
 
-  /** The lines whose instructions execute in the cycle shown. */
-  executing(lines) {
-    if (lines.size === this.#now.size && [...lines].every(l => this.#now.has(l))) return;
+  /** The lines that execute in the cycle shown, as line -> colour; with `past` they are the last ones that did. */
+  executing(lines, past = false) {
+    if (past === this.#past && lines.size === this.#now.size && [...lines].every(([l]) => this.#now.has(l))) return;
     this.#now = lines;
+    this.#past = past;
     this.draw();
+  }
+
+  /** Scroll until the lines that execute are in view: all of them, or the first ones of many. */
+  follow(glide = true) {
+    const h = this.area.clientHeight;
+    if (!this.#now.size || !h) return;
+    const lines = [...this.#now.keys()];
+    const top = (Math.min(...lines) - 1) * LINE;
+    const end = Math.min(Math.max(...lines) * LINE, top + h - 4 * LINE);
+    const at = this.#goal ?? this.area.scrollTop;
+    if (top >= at + LINE && end <= at + h - LINE) return;
+    const goal = Math.max(0, Math.min(this.area.scrollHeight - h, Math.round((top + end - h) / 2)));
+    const far = Math.abs(goal - this.area.scrollTop) > 3 * h;
+    if (!glide || far || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.#goal = null;
+      this.area.scrollTop = goal;
+      return this.draw();
+    }
+    const moving = this.#goal !== null;
+    this.#goal = goal;
+    if (moving) return;
+    let then = performance.now();
+    const step = time => {
+      if (this.#goal === null) return;
+      // as quick on a slow screen as on a fast one
+      const share = 1 - Math.exp(-Math.max(8, time - then) / 45);
+      then = time;
+      const left = this.#goal - this.area.scrollTop;
+      if (Math.abs(left) < 2) {
+        this.area.scrollTop = this.#goal;
+        this.#goal = null;
+      } else {
+        this.area.scrollTop += Math.sign(left) * Math.max(1, Math.abs(left) * share);
+        requestAnimationFrame(step);
+      }
+      this.draw();
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** The reader scrolls: do not work against it. */
+  rest() {
+    this.#goal = null;
   }
 
   /** Bring a line into view and, with `focus`, put the caret on it. */
@@ -172,12 +227,14 @@ export class Editor {
     let gutter = '';
     for (let k = first; k < last; k++) {
       const m = this.#marks.get(k + 1);
-      const cls = `${m ? ` ${m.kind}` : ''}${this.#now.has(k + 1) ? ' now' : ''}`;
+      const tint = this.#now.get(k + 1);
+      const cls = `${m ? ` ${m.kind}` : ''}${tint ? (this.#past ? ' past' : ' now') : ''}`;
+      const style = tint ? ` style="--unit:${tint}"` : '';
       // a weight tensor can be one line of a megabyte: of a long line only the part in view is drawn, without colours
       const line = this.#lines[k];
       const html = line.length > 4000 ? ' '.repeat(from) + escape(line.slice(from, to)) : highlight(line, this.#rules);
-      code += `<div class="line${cls}">${html || ' '}</div>`;
-      gutter += `<div class="line${cls}" data-line="${k + 1}"${m ? ` title="${escape(m.text)}"` : ''}>${k + 1}</div>`;
+      code += `<div class="line${cls}"${style}>${html || ' '}</div>`;
+      gutter += `<div class="line${cls}"${style} data-line="${k + 1}"${m ? ` title="${escape(m.text)}"` : ''}>${k + 1}</div>`;
     }
     this.layer.innerHTML = code;
     this.gutter.innerHTML = gutter;

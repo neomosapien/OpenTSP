@@ -9,7 +9,7 @@ const PLAIN = {
   'OTS-E-ASM-002': ['A name of a memory word does not fit.', 'Every name is declared once, in an `.extern` line, and is used on the slice given there.'],
   'OTS-E-ASM-003': ['The program does not fit the chip it names.', 'Check the lines `.arch opentsp-tsa` and `.profile`. The playground has the profiles `mini` and `ref`.'],
   'OTS-E-ASM-004': ['The weight package does not fit the `.extern` lines of the program.', 'Every tensor needs the name and the number of words of its `.extern` line.'],
-  'OTS-E-ASM-005': ['The chip has no queue of this name.', 'Names are written as `MEM[4]` or `VXM[0]`, in capital letters. The floorplan shows the units that there are.'],
+  'OTS-E-ASM-005': ['The chip has no queue of this name.', 'Names are written as `MEM[4]` or `VXM[0]`, in capital letters. The panel Chip shows the units that there are.'],
   'OTS-E-DEC-003': ['The chip has no such instruction, or not for this type.', 'Check the spelling, the type after the dot, and the operands.'],
   'OTS-E-QUE-001': ['A queue got more instructions for one cycle than it can start.', 'Give one of them a later cycle, or another queue. Only a memory slice can start two together: one that reads and one that writes.'],
   'OTS-E-QUE-002': ['This unit cannot do this instruction.', 'Move it to a queue of a unit that can.'],

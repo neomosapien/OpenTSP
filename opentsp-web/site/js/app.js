@@ -9,11 +9,14 @@ import { pack, unpack } from './share.js';
 import { Simulator, Stopped } from './sim.js';
 import { Lessons } from './lessons.js';
 import { MemoryPanel } from './memory.js';
+import { Panels } from './panels.js';
 import { Stages, parseStages, stageTitle } from './stages.js';
 import { Story } from './story.js';
+import { Theater } from './theater.js';
 import { Timeline } from './timeline.js';
 import { UsagePanel } from './usage.js';
 import { TYPES, elements, width } from './values.js';
+import { Weave, tints } from './weave.js';
 import { $, download, el, gunzip, plural, prose } from './util.js';
 
 const LANES_SHOWN = 64;
@@ -45,7 +48,13 @@ const TABS = { program: 'tab-ots', data: 'tab-data' };
 const NAMES = { program: 'program', data: 'data sheet' };
 
 const chip = new Chip($('chip'));
+const theater = new Theater($('theater'), chip, $('book'));
+chip.ondraw = () => theater.draw();
+const weave = new Weave($('weave'));
 const timeline = new Timeline($('timeline'), $('schedule'), $('rows'));
+const panels = new Panels();
+/** The program is under the chip and not beside it: a panel hides it. The style sheet has the same width. */
+const narrow = matchMedia('(max-width: 1000px)');
 
 let sim = null;
 /** The run shown, or null. It is fresh until the text it belongs to is edited. */
@@ -108,6 +117,7 @@ function select(tab) {
     t.tabIndex = on ? 0 : -1;
     $(t.getAttribute('aria-controls')).hidden = !on;
   }
+  if (tab.id === 'tab-ots') showRunning();
   if (tab.id === 'tab-usage') usage.draw();
   if (tab.id === 'tab-memory') memory.draw();
   if (tab.id === 'tab-compare') comparison.draw();
@@ -118,6 +128,8 @@ function select(tab) {
 }
 
 function showLine(place, line) {
+  if (narrow.matches) panels.open(null);
+  follow(false);
   select($(TABS[place]));
   editors[place].reveal(line, true);
 }
@@ -294,6 +306,11 @@ async function ask(op, progress, more = {}) {
   }
 }
 
+/** After a run that went wrong: the problems, or the results, beside the program. A lesson has its own words for it. */
+function showTrouble() {
+  if (!panels.current && !lessons.current) panels.open('results');
+}
+
 async function run() {
   if (!sim) return;
   // what was chosen just before is meant, so wait until it is here
@@ -307,6 +324,7 @@ async function run() {
   clearTimeout(typing);
   // while the story goes on, the last run stays in view until the next one is there
   if (!telling) {
+    follow(true);
     pause();
     outdated();
   }
@@ -320,12 +338,16 @@ async function run() {
   const reply = await ask('run', (c, ms) => quiet || status('Running…', `cycle ${n(c)} · simulation speed: ${speed(c, ms)}`));
   clearTimeout(slow);
   if (!reply) return;
-  if (!reply.summary.ok) return refused(reply.summary);
+  if (!reply.summary.ok) {
+    refused(reply.summary);
+    return showTrouble();
+  }
   const told = story?.sheet === editors.data.value && !reply.summary.error && story.read(reply.summary.results);
   if (!told && story) story.done = false;
   count(reply);
   finished(reply, named);
   showStory();
+  if ($('status').className === 'bad') showTrouble();
   if (lessons.current) return assess(reply.summary);
 }
 
@@ -394,11 +416,11 @@ const n = x => x.toLocaleString('en');
 /** The parts that show the last run are dimmed while they do not belong to the text. */
 function outdated() {
   fresh = false;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
-  editors.program.executing(new Set());
+  for (const id of ['theater', 'doing', 'panel-chip', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.toggle('stale', recording !== null);
+  editors.program.executing(new Map());
 }
 
-/** What the program runs on, above the floorplan. */
+/** What the program runs on. */
 function showProfile(machine) {
   const c = JSON.parse(machine.config);
   const { vlanes, superlanes, registers, queues } = machine;
@@ -428,6 +450,7 @@ function showProfile(machine) {
 /** The chip before a run. */
 function showMachine(machine) {
   showProfile(machine);
+  weave.show(null, machine);
   $('view').hidden = $('output').hidden = false;
   chip.show(machine, null);
   chip.draw();
@@ -460,13 +483,15 @@ function showRun(summary, tables, named) {
   picked = chip.picked = null;
   outdated();
   fresh = true;
-  for (const id of ['view', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.remove('stale');
+  for (const id of ['theater', 'doing', 'panel-chip', 'pane-results', 'pane-stages', 'pane-usage', 'pane-memory', 'pane-compare', 'pane-schedule']) $(id).classList.remove('stale');
   for (const id of CONTROLS) $(id).disabled = false;
   $('view').hidden = $('output').hidden = false;
   $('no-schedule').hidden = true;
   $('has-schedule').hidden = false;
   showProfile(recording.machine);
+  colors = tints(recording.machine);
   chip.show(recording.machine, recording);
+  weave.show(recording);
   timeline.show(recording);
   showStages();
   usage.show(recording);
@@ -486,6 +511,7 @@ function goto(t) {
   chip.cycle = cycle;
   chip.part = 0;
   chip.draw();
+  weave.goto(cycle);
   timeline.goto(cycle);
   memory.goto(cycle);
   showStage();
@@ -498,7 +524,7 @@ function goto(t) {
 // ---- the stages the program names
 
 /** The stage and the group shown in the map. */
-let mapped = { stage: undefined, group: undefined };
+let mapped;
 
 const span = s => `cycles ${n(s.from)} to ${n(s.to)}`;
 const part = s => {
@@ -514,8 +540,7 @@ function strip(box, parts, from, to, name) {
     return e;
   };
   const before = parts[0].from > from ? [block({ from, to: parts[0].from - 1 }, false)] : [];
-  box.replaceChildren(...before, ...parts.map(s => block(s, true)), el('i'));
-  box.range = { from, length: to - from + 1 };
+  box.replaceChildren(...before, ...parts.map(s => block(s, true)));
 }
 
 function mark(box, now) {
@@ -526,7 +551,7 @@ function mark(box, now) {
 function showStages() {
   const stages = recording?.stages?.list.length ? recording.stages : null;
   $('map').hidden = $('tab-stages').hidden = !stages;
-  mapped = { stage: undefined, group: undefined };
+  mapped = undefined;
   if (!stages) {
     if ($('tab-stages').getAttribute('aria-selected') === 'true') select($('tab-results'));
     return $('pane-stages').replaceChildren();
@@ -564,20 +589,11 @@ function showStage() {
   const stages = recording.stages;
   if (!stages?.list.length) return;
   const stage = stages.at(cycle);
-  if (stage !== mapped.stage) {
-    const group = (stage ?? stages.list[0]).parent;
-    if (group !== mapped.group) strip($('stages'), group.stages, group.from, group.to, s => s.name);
-    mapped = { stage, group };
+  if (stage !== mapped) {
+    mapped = stage;
     mark($('groups'), stage?.parent);
-    mark($('stages'), stage);
     $('stage').value = stage?.index ?? '';
     $('stage-about').textContent = stage ? `${span(stage)}, ${part(stage)} of the run` : '';
-  }
-  for (const box of [$('groups'), $('stages')]) {
-    const { from, length } = box.range;
-    const at = (cycle + 0.5 - from) / length;
-    box.lastChild.hidden = at < 0 || at > 1;
-    box.lastChild.style.left = `${100 * at}%`;
   }
   $('stage-back').disabled = cycle <= stages.list[0].start;
   $('stage-next').disabled = cycle >= stages.list.at(-1).start;
@@ -587,9 +603,12 @@ function showStage() {
 const jump = t => {
   if (telling) stop();
   pause();
+  follow(true);
   goto(t);
 };
 const usage = new UsagePanel(jump);
+// what is in a panel is drawn at its size
+panels.onopen = name => name === 'results' && select(document.querySelector('#output [aria-selected=true]'));
 /** What to call the program in the editors. */
 function called() {
   const name = catalogue.find(x => x.id === example?.id)?.title ?? title;
@@ -608,7 +627,10 @@ function pause() {
   cancelAnimationFrame(playing);
   playing = 0;
   $('play').textContent = 'Play';
-  if (was) showValues();
+  if (was) {
+    showNow();
+    showValues();
+  }
   if (chip.part || chip.heat) {
     chip.part = 0;
     chip.heat = null;
@@ -618,6 +640,8 @@ function pause() {
 
 function play() {
   if (!recording) return;
+  // the run before this one may still play
+  cancelAnimationFrame(playing);
   if (cycle >= recording.last) goto(0);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let at = cycle;
@@ -645,19 +669,53 @@ function play() {
   playing = requestAnimationFrame(step);
 }
 
+/** Whether the program scrolls with the run: it does until its reader scrolls, and again with the next step in time. */
+let following = true;
+/** When the program last showed its running lines, in milliseconds. */
+let lit = 0;
+/** The colour of every queue of the machine. */
+let colors = new Map();
+
+function follow(on) {
+  following = on;
+  $('follow').hidden = on || !fresh || !recording;
+}
+
+/** Whether the cycles go by too fast to be read. */
+const quick = () => playing && (telling || (Number($('speed').value) || recording.last / 8) > 60);
+
+/** Light up the lines of the program that execute, and keep them in view. */
+function showRunning() {
+  if (!fresh || !recording) return;
+  const { exec } = recording;
+  const linesOf = list => new Map(list.filter(i => exec.line[i] !== NONE).map(i => [exec.line[i], colors.get(exec.queue[i])]));
+  const now = linesOf(recording.executing(cycle));
+  editors.program.executing(now.size ? now : linesOf(recording.before(cycle)), !now.size);
+  if (following) editors.program.follow(!quick());
+}
+
 /** The instructions and the waits of the cycle, in words. */
 function showNow() {
+  // a fast run is shown as samples that can be read, not as a blur, and rather in a cycle in which something executes
+  const since = performance.now() - lit;
+  if (quick() && (since < 320 || (since < 900 && !recording.executing(cycle).length))) return;
+  lit = performance.now();
   const { exec, texts, queueName } = recording;
   const list = recording.executing(cycle);
   const busy = new Set(list.map(i => exec.queue[i]));
-  if (fresh) editors.program.executing(new Set(list.map(i => exec.line[i]).filter(l => l !== NONE)));
+  showRunning();
   const waits = [...recording.waiting(cycle)].filter(([q]) => !busy.has(q));
   $('now').replaceChildren(
     ...list.map(i => {
       const line = exec.line[i];
       const words = [el('b', {}, queueName.get(exec.queue[i])), texts[exec.text[i]]];
       const linked = fresh && line !== NONE;
-      return el('li', {}, linked ? el('button', { class: 'link', title: `line ${line}`, onclick: () => showLine('program', line) }, ...words) : words);
+      return el(
+        'li',
+        { style: `--unit: ${colors.get(exec.queue[i]) ?? 'inherit'}` },
+        linked ? el('button', { class: 'link', title: `line ${line}`, onclick: () => showLine('program', line) }, ...words) : words,
+        line === NONE && colors.has(exec.queue[i]) ? el('small', { title: 'A queue fetched this instruction from memory during the run. The text of the program does not have it.' }, ' fetched from memory') : null,
+      );
     }),
     ...waits.map(([q, why]) => el('li', { class: 'quiet' }, el('b', {}, queueName.get(q)), `waits (${why})`)),
     ...(list.length + waits.length ? [] : [el('li', { class: 'quiet' }, 'No instruction executes.')]),
@@ -952,7 +1010,9 @@ async function openAddress() {
 
 /** The text so far, and the likeliest tokens the last word was chosen from. */
 function showStory() {
-  $('story').hidden = !story;
+  $('story').hidden = $('open-story').hidden = $('tell').hidden = !story;
+  document.body.classList.toggle('told', story !== null);
+  if (!story && panels.current === 'story') panels.open(null);
   if (!story) return;
   const { choices, last, rest, ended, full } = story;
   const own = editors.data.value === story.sheet;
@@ -960,10 +1020,9 @@ function showStory() {
   const told = own && story.done && (fresh || running);
   $('tale').replaceChildren(story.text, ...(last ? [el('b', {}, last)] : []), ...(rest ? [el('span', { class: 'rest' }, rest)] : []));
   $('opening').hidden = !story.writable;
-  const widest = choices?.[0].share;
   const percent = x => (x < 0.005 ? '<1%' : `${Math.round(100 * x)}%`);
   $('choices').replaceChildren(
-    ...(choices ?? []).map(c => el('li', {}, el('span', {}, JSON.stringify(c.text.trimStart() || c.text).slice(1, -1)), el('i', { style: `width: ${(100 * c.share) / widest}%` }), el('span', {}, percent(c.share)))),
+    ...(choices ?? []).map(c => el('li', {}, el('span', {}, JSON.stringify(c.text.trimStart() || c.text).slice(1, -1)), el('span', {}, percent(c.share)))),
   );
   const over = ended || full;
   $('word').disabled = running || telling || !told || over;
@@ -980,7 +1039,7 @@ function showStory() {
         : full && told
           ? 'The cache of this program is full: it holds 64 tokens.'
           : story.reading && (told || telling || running)
-            ? `The model reads your opening first: token ${n(story.position + 1)} of ${n(story.opening.length)}, one in every run.${choices ? ` The bars show what it would have written ${story.done ? 'next' : 'in its place'}.` : ''}`
+            ? `The model reads your opening first: token ${n(story.position + 1)} of ${n(story.opening.length)}, one in every run.${choices ? ` The words under the story show what it would have written ${story.done ? 'next' : 'in its place'}.` : ''}`
           : told || telling || running
             ? each
             : `Press Run and the model writes on by itself: for every token, all ${story.layers} layers read the last one and score the next.`;
@@ -1023,6 +1082,7 @@ async function beginStory() {
   const { tokens } = opening();
   if (!tokens.length) return;
   $('begin').blur(); // the keyboard of a phone makes way for the story
+  panels.open(null);
   telling = false;
   edition++;
   sim.stop();
@@ -1100,10 +1160,27 @@ $('opening').onsubmit = act(e => {
   return beginStory();
 });
 $('tell').onclick = act(tell);
-$('play').onclick = () => (playing ? jump(cycle) : play());
+$('play').onclick = () => {
+  if (playing) return jump(cycle);
+  follow(true);
+  play();
+};
+$('follow').onclick = () => {
+  follow(true);
+  showRunning();
+};
+editors.program.onscroll = () => follow(false);
 $('back').onclick = () => jump(cycle - 1);
 $('next').onclick = () => jump(cycle + 1);
 $('scrub').oninput = e => jump(Number(e.target.value));
+$('scrub').onpointermove = e => {
+  if (!recording) return;
+  const box = e.target.getBoundingClientRect();
+  const at = Math.max(0, Math.min(recording.last, Math.round(((e.clientX - box.left) / box.width) * recording.last)));
+  const stage = recording.stages?.at(at);
+  tip([`cycle ${n(at)}`, ...(stage ? [stageTitle(stage)] : []), `${weave.at((e.clientY - box.top) / box.height) ?? ''}`].join('\n'), e);
+};
+$('scrub').onpointerleave = () => tip(null);
 $('cycle').onchange = e => jump(Math.round(Number(e.target.value)) || 0);
 $('cycle').onblur = () => ($('cycle').value = cycle);
 $('values').onfocus = () => playing && jump(cycle);
@@ -1114,12 +1191,10 @@ $('values').onchange = e => {
 $('stage').onchange = e => jump(recording.stages.list[e.target.value].start);
 $('stage-next').onclick = () => jump(recording.stages.list.find(s => s.start > cycle).start);
 $('stage-back').onclick = () => jump(recording.stages.list.findLast(s => s.start < cycle).start);
-for (const box of [$('groups'), $('stages')]) {
-  const hit = e => e.target.closest('.strip > div')?.stage;
-  box.onclick = e => hit(e) && jump(hit(e).start);
-  box.onpointermove = e => tip(hit(e) ? stageTip(hit(e)) : null, e);
-  box.onpointerleave = () => tip(null);
-}
+const hit = e => e.target.closest('.strip > div')?.stage;
+$('groups').onclick = e => hit(e) && jump(hit(e).start);
+$('groups').onpointermove = e => tip(hit(e) ? stageTip(hit(e)) : null, e);
+$('groups').onpointerleave = () => tip(null);
 $('zoom-in').onclick = () => timeline.zoom(1.6);
 $('zoom-out').onclick = () => timeline.zoom(1 / 1.6);
 $('zoom-fit').onclick = () => timeline.fit();

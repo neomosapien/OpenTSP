@@ -119,7 +119,6 @@ def site(out, stories=None):
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(HERE / "site", out)
     (out / "examples").mkdir()
-    (out / "images").mkdir()
     for picture in IMAGES.glob("*.svg"):
         shutil.copyfile(picture, out / "images" / picture.name)
     shutil.copyfile(wasm, out / MODULE)
@@ -129,7 +128,7 @@ def site(out, stories=None):
 
 def single(out, page):
     """The built site as one HTML file: the modules joined in dependency order, every other file as base64."""
-    order = ["util", "values", "share", "tokens", "story", "lessons", "sim", "editor", "recording", "explain", "stages", "die", "chip", "usage", "memory", "compare", "timeline", "app"]
+    order = ["util", "values", "share", "tokens", "story", "lessons", "sim", "editor", "recording", "explain", "stages", "chip", "weave", "theater", "panels", "usage", "memory", "compare", "timeline", "app"]
     names = {p.stem for p in (out / "js").glob("*.js")} - {"worker"}
     if names != set(order):
         sys.exit(f"build.py: the module order does not list {names ^ set(order)}")
@@ -157,6 +156,8 @@ def single(out, page):
     html = (out / "index.html").read_text()
     font = lambda m: f"url(data:font/woff2;base64,{base64.b64encode((out / m[1]).read_bytes()).decode()})"
     style = re.sub(r"url\((fonts/[\w.-]+)\)", font, (out / "style.css").read_text())
+    render = lambda m: f"'data:image/webp;base64,{base64.b64encode((out / m[1]).read_bytes()).decode()}'"
+    script = re.sub(r"'(images/[\w.-]+\.webp)'", render, script)
     picture = lambda m: f'{m[1]}="data:image/svg+xml;base64,{base64.b64encode((out / m[2]).read_bytes()).decode()}"'
     html = re.sub(r'\b(href|src|srcset)="(images/[\w.-]+)"', picture, html)
     html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{style}</style>")

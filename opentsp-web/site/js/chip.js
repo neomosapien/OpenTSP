@@ -1,15 +1,10 @@
-// The chip as a floorplan on a picture of its die: a cell per instruction queue, and under them the units, crossed by the two
-// rows of streams with every value in the register it is in at the cycle shown. A unit at work lights up.
-import { dieShot, glow } from './die.js';
+// The chip from above, on a render of its die (opentsp-web/scene.py): a cell per instruction queue, and under them the units,
+// crossed by the two rows of streams with every value in the register it is in at the cycle shown. A unit at work lights up.
 import { lowerBound } from './recording.js';
 import { cross, surface } from './util.js';
 
-const HEAD = 112;
-const GAP = 24;
-/** The room for the numbers of the streams, and the pads around the units. */
-const SIDE = 24;
-const MARGIN = 6;
-const RING = 10;
+const HEAD = 74;
+const GAP = 16;
 const STREAMS = 32;
 const BLOCKS = [
   [/^MXM_W/, 'MXM W'],
@@ -21,8 +16,11 @@ const BLOCKS = [
   [/^MXM_E/, 'MXM E'],
 ];
 
-/** The colours on the die. It is dark in both themes. */
-const DIE = { ink: '#ffffff', soft: '#a9a7ae', dark: '#0a0a0c', cell: 'rgba(12, 12, 15, .72)', edge: 'rgba(255, 255, 255, .26)', wait: '#a9a7ae', signal: '#ff3b52', streams: ['#7cc7ff', '#ffb04d'] };
+/** The die in its picture: the pads around it are not shown. */
+const CROP = { x: 28 / 2400, y: 16 / 1344, w: 2344 / 2400, h: 1312 / 1344 };
+
+/** The colours on the die. */
+const DIE = { ink: '#ffffff', soft: '#a9a7ae', dark: '#0a0a0c', cell: 'rgba(255, 255, 255, .13)', wait: '#a9a7ae', signal: '#ff3b52', streams: ['#8fc8ff', '#ffb869'] };
 
 /** What each kind of unit does, for the reader who points at it. */
 const ABOUT = {
@@ -55,15 +53,45 @@ export function blocks(machine) {
   return found;
 }
 
+/** A soft spot of light in a colour, to be drawn at any size. */
+function glow(colour) {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [64, 64];
+  const g = canvas.getContext('2d');
+  const spot = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  spot.addColorStop(0, colour);
+  spot.addColorStop(1, 'transparent');
+  g.globalAlpha = 0.6;
+  g.fillStyle = spot;
+  g.fillRect(0, 0, 64, 64);
+  return canvas;
+}
+
+/** A streak of light in a colour that fades to the west, or to the east. */
+function tail(colour, east) {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [64, 1];
+  const g = canvas.getContext('2d');
+  const fade = g.createLinearGradient(east ? 0 : 64, 0, east ? 64 : 0, 0);
+  fade.addColorStop(0, colour);
+  fade.addColorStop(1, 'transparent');
+  g.globalAlpha = 0.6;
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 64, 1);
+  return canvas;
+}
+
 export class Chip {
-  #die = null;
-  #rebuild = 0;
+  #picture = new Image();
   #glows = null;
+  #tails = null;
   #layout = null;
   #hits = [];
 
   constructor(canvas) {
     this.canvas = canvas;
+    this.#picture.src = 'images/above.webp';
+    this.#picture.decode().then(() => this.draw());
     this.machine = null;
     this.recording = null;
     this.cycle = 0;
@@ -73,6 +101,8 @@ export class Chip {
     this.picked = null;
     this.onpick = () => {};
     this.onhover = () => {};
+    /** Called with every cycle that is drawn, also while this picture is not in view. */
+    this.ondraw = () => {};
     this.resized = new ResizeObserver(() => {
       this.#layout = null;
       this.draw();
@@ -117,21 +147,20 @@ export class Chip {
     }
     if (best || !this.#layout) return best;
     const b = this.#layout.parts.find(p => x >= p.x0 && x < p.x1);
-    return b && y > MARGIN && y < box.height - MARGIN ? { kind: 'unit', name: b.name, about: ABOUT[b.name.slice(0, 3)] } : null;
+    return b && y > 0 && y < box.height ? { kind: 'unit', name: b.name, about: ABOUT[b.name.slice(0, 3)] } : null;
   }
 
   #place(w, h) {
     const n = this.machine.registers;
-    const left = SIDE + RING;
-    const step = (w - left - RING - MARGIN) / n;
-    const x = p => left + (p + 0.5) * step;
-    const lane = Math.max(3, (h - HEAD - 2 * GAP - RING - MARGIN - 6) / (2 * STREAMS));
+    const step = w / n;
+    const x = p => (p + 0.5) * step;
+    const lane = Math.max(3, (h - HEAD - 2 * GAP - 6) / (2 * STREAMS));
     const y = (row, s) => HEAD + GAP + (row === 0 ? 0 : STREAMS * lane + GAP) + s * lane;
     const cells = new Map();
     const parts = blocks(this.machine).map(b => {
       const x0 = x(b.from - 0.5) + step / 2;
       const x1 = x(b.to - 0.5) + step / 2;
-      const top = 38;
+      const top = 30;
       const bottom = HEAD - 6;
       const inner = x1 - x0 - 6;
       const isMem = b.name.startsWith('MEM');
@@ -159,28 +188,8 @@ export class Chip {
     return { w, h, x, y, step, lane, cells, parts };
   }
 
-  /** The picture of the die for the layout. While the box changes its size the old one is stretched. */
-  #silicon(l) {
-    const scale = Math.min(2, window.devicePixelRatio || 1);
-    const key = [l.w, l.h, scale, this.machine.profile].join();
-    if (this.#die?.key === key) return this.#die.picture;
-    const make = () => {
-      const { w, h, parts, step } = l;
-      const frame = { x: SIDE, y: MARGIN, w: w - SIDE - MARGIN, h: h - 2 * MARGIN };
-      const body = { top: HEAD, bottom: h - MARGIN - RING - 2 };
-      this.#die = { key, picture: dieShot({ w, h, scale, parts, step, body, frame, superlanes: this.machine.superlanes }), profile: this.machine.profile };
-    };
-    clearTimeout(this.#rebuild);
-    if (this.#die?.profile === this.machine.profile) {
-      this.#rebuild = setTimeout(() => {
-        make();
-        this.draw();
-      }, 150);
-    } else make();
-    return this.#die.picture;
-  }
-
   draw() {
+    this.ondraw();
     if (!this.canvas.clientWidth) return;
     const { g, w, h } = surface(this.canvas);
     if (!this.machine) return;
@@ -188,6 +197,7 @@ export class Chip {
     const n = this.machine.registers;
     const font = getComputedStyle(this.canvas).fontFamily;
     this.#glows ??= DIE.streams.map(glow);
+    this.#tails ??= DIE.streams.map((colour, row) => tail(colour, row === 1));
     this.#hits = [];
 
     const rec = this.recording;
@@ -196,20 +206,26 @@ export class Chip {
     const waiting = rec ? rec.waiting(this.cycle) : new Map();
     const wrong = new Set((rec?.summary.recording.diagnostics ?? []).filter(d => d.cycle === this.cycle).map(d => d.queue));
 
-    const die = this.#silicon(l);
-    g.drawImage(die, 0, 0, w, h);
-    const low = h - MARGIN - RING - 2;
+    /** The part of the picture of the die that belongs at this place. */
+    const die = (x, y, wide, high) => {
+      const { naturalWidth: W, naturalHeight: H } = this.#picture;
+      if (!W) return;
+      const at = [CROP.x + (CROP.w * x) / w, CROP.y + (CROP.h * (y - HEAD)) / (h - HEAD), (CROP.w * wide) / w, (CROP.h * high) / (h - HEAD)];
+      g.drawImage(this.#picture, at[0] * W, at[1] * H, at[2] * W, at[3] * H, x, y, wide, high);
+    };
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, w, h);
+    die(0, HEAD, w, h - HEAD);
     // a run dims the silicon, so that what works stands out
     if (rec) {
-      g.fillStyle = 'rgba(6, 6, 9, .42)';
-      g.fillRect(l.parts[0].x0, HEAD, l.parts.at(-1).x1 - l.parts[0].x0, low - HEAD);
+      g.fillStyle = 'rgba(0, 0, 0, .34)';
+      g.fillRect(0, HEAD, w, h - HEAD);
     }
 
     // the units at work, lit: a slice of the memory by itself, the others as a whole
     const light = (x, y, wide, high, much) => {
-      const [kx, ky] = [die.width / w, die.height / h];
       g.globalAlpha = much;
-      g.drawImage(die, x * kx, y * ky, wide * kx, high * ky, x, y, wide, high);
+      die(x, y, wide, high);
     };
     g.globalCompositeOperation = 'lighter';
     const blocksLit = new Map();
@@ -243,17 +259,22 @@ export class Chip {
       g.fillStyle = `rgba(255, 255, 255, ${0.22 * much})`;
       g.fillRect(x, y, l.step, STREAMS * l.lane + 6);
     }
-    for (const b of l.parts) if (blocksLit.has(b.name)) light(b.x0, HEAD, b.x1 - b.x0, low - HEAD, blocksLit.get(b.name));
+    for (const b of l.parts) if (blocksLit.has(b.name)) light(b.x0, HEAD, b.x1 - b.x0, h - HEAD, blocksLit.get(b.name));
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
 
     g.textBaseline = 'alphabetic';
-    g.textAlign = 'center';
+    g.textAlign = 'left';
+    g.fillStyle = DIE.ink;
     for (const b of l.parts) {
-      g.fillStyle = DIE.ink;
-      g.font = `600 ${w < 480 ? 10 : 12}px ${font}`;
-      const wide = g.measureText(b.name).width < b.x1 - b.x0 - 4;
-      g.fillText(wide ? b.name : b.name.slice(0, 3), (b.x0 + b.x1) / 2, 31, b.x1 - b.x0 - 2);
+      // the name as large and as whole as it fits
+      const room = b.x1 - b.x0 - 2;
+      for (const [size, text] of [[13, b.name], [11, b.name], [13, b.name.slice(0, 3)], [11, b.name.slice(0, 3)], [9, b.name.slice(0, 3)]]) {
+        g.font = `500 ${size}px ${font}`;
+        if (g.measureText(text).width > room) continue;
+        g.fillText(text, b.x0 + 2, 17);
+        break;
+      }
     }
     for (const [id, cell] of l.cells) {
       const much = busy.get(id) ?? 0;
@@ -262,9 +283,6 @@ export class Chip {
       g.fillRect(...box);
       if (wrong.has(id)) cross(g, cell.x + cell.w / 2, cell.y + cell.h / 2, Math.min(cell.w, cell.h) / 2 - 3, DIE.ink);
       else {
-        g.strokeStyle = DIE.edge;
-        g.lineWidth = 0.75;
-        g.strokeRect(cell.x + 0.4, cell.y + 0.4, cell.w - 0.8, cell.h - 0.8);
         if (much) {
           g.globalAlpha = much;
           g.fillStyle = DIE.ink;
@@ -281,21 +299,18 @@ export class Chip {
     // the streams
     for (const row of [0, 1]) {
       const y0 = l.y(row, 0);
-      const words = row ? '← W streams run west' : 'E streams run east →';
+      const words = row ? '← West' : 'East →';
       g.font = `600 12px ${font}`;
       g.textAlign = 'left';
-      const wide = g.measureText(words).width;
-      g.fillStyle = 'rgba(6, 6, 9, .72)';
-      g.fillRect(l.parts[0].x0, y0 - 20, wide + 14, 16);
       g.fillStyle = DIE.streams[row];
-      g.fillText(words, l.parts[0].x0 + 7, y0 - 8);
+      g.fillText(words, 32, y0 - 7);
       g.font = `10px ${font}`;
       g.textAlign = 'right';
       for (let s = 0; s < STREAMS; s += 8) {
         const y = l.y(row, s) + l.lane / 2;
         g.fillStyle = DIE.soft;
-        g.fillText(String(s), SIDE - 5, y + 3.5);
-        g.fillStyle = 'rgba(255, 255, 255, .2)';
+        g.fillText(String(s), 24, y + 3.5);
+        g.fillStyle = 'rgba(255, 255, 255, .06)';
         g.fillRect(l.x(-0.5), Math.round(y), n * l.step, 0.75);
       }
     }
@@ -312,7 +327,12 @@ export class Chip {
     };
     const flowing = [...rec.flowing(this.cycle)].map(v => [v, pill(v)]);
     g.globalCompositeOperation = 'lighter';
-    for (const [v, b] of flowing) g.drawImage(this.#glows[v.row], b.x - b.w * 0.7, b.y - 7, b.w * 2.4, b.h + 14);
+    for (const [v, b] of flowing) {
+      g.drawImage(this.#glows[v.row], b.x - b.w * 0.7, b.y - 7, b.w * 2.4, b.h + 14);
+      // the way it came, as far as it has come
+      const way = Math.min(4, this.cycle - v.born + this.part) * l.step;
+      if (way > 0) g.drawImage(this.#tails[v.row], v.row ? b.x + b.w : b.x - way, b.y, way, b.h);
+    }
     g.globalCompositeOperation = 'source-over';
     for (const [v, b] of flowing) {
       g.fillStyle = DIE.streams[v.row];
