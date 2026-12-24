@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TARGET = "wasm32-unknown-unknown"
 MODULE = "tsp_iss_web.wasm"
+IMAGES = ROOT / "docs/images"  # the logo and the icon, for a light and a dark page
 # The machine's registers are arrays of vectors that are built on the stack: the linker's default of 1 MiB is too small.
 FLAGS = "-C target-feature=+simd128 -C link-arg=-zstack-size=8388608"
 LINTS = {
@@ -118,6 +119,9 @@ def site(out, stories=None):
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(HERE / "site", out)
     (out / "examples").mkdir()
+    (out / "images").mkdir()
+    for picture in IMAGES.glob("*.svg"):
+        shutil.copyfile(picture, out / "images" / picture.name)
     shutil.copyfile(wasm, out / MODULE)
     (out / "reference.json").write_text(json.dumps(reference(), ensure_ascii=False))
     examples(out / "examples", stories)
@@ -137,7 +141,7 @@ def single(out, page):
         text = re.sub(r"^export ", "", text, flags=re.M)
         # a module keeps its own names to itself, here as in a file of its own
         scripts.append(f"const {{ {exported} }} = (() => {{\n{text}return {{ {exported} }};\n}})();\n" if exported else text)
-    files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] not in ("js", "fonts")}
+    files = {str(p.relative_to(out)): p for p in sorted(out.rglob("*")) if p.is_file() and p.parts[-2] not in ("js", "fonts", "images")}
     data = {n: base64.b64encode(p.read_bytes()).decode() for n, p in files.items() if n not in ("index.html", "style.css")}
     worker = json.dumps((out / "js/worker.js").read_text())
     loader = f"""globalThis.OPENTSP_FILES = (() => {{
@@ -153,6 +157,8 @@ def single(out, page):
     html = (out / "index.html").read_text()
     font = lambda m: f"url(data:font/woff2;base64,{base64.b64encode((out / m[1]).read_bytes()).decode()})"
     style = re.sub(r"url\((fonts/[\w.-]+)\)", font, (out / "style.css").read_text())
+    picture = lambda m: f'{m[1]}="data:image/svg+xml;base64,{base64.b64encode((out / m[2]).read_bytes()).decode()}"'
+    html = re.sub(r'\b(href|src|srcset)="(images/[\w.-]+)"', picture, html)
     html = html.replace('<link rel="stylesheet" href="style.css">', f"<style>\n{style}</style>")
     html = html.replace('<script type="module" src="js/app.js"></script>', "<script type=\"module\">\n" + script + "</script>")
     page.write_text(html)

@@ -532,7 +532,8 @@ test('a mistake is marked while typing, in the program and in the data', async t
   // text that looks like markup stays text
   await page.fill('#sheet', '<img src=x onerror=alert(1)> = i8 1');
   await says(page, 'The data sheet has a mistake in line 1');
-  assert.equal(await page.locator('img').count(), 0);
+  assert.equal(await page.locator('img:not(.logo), [onerror]').count(), 0);
+  assert.equal(await page.locator('img').count(), 1);
 });
 
 test('an example does not lose the edits it replaces', async t => {
@@ -1034,8 +1035,15 @@ test('an example that does not arrive does not block the page', async t => {
   await says(page, 'Every result is as expected');
 });
 
+/** The file of the logo in view, once it is there. */
+async function logo(page) {
+  await page.waitForFunction(() => document.querySelector('.logo').naturalWidth > 0);
+  return page.$eval('.logo', i => i.currentSrc);
+}
+
 test('it fits a phone, in the dark too', async t => {
   const page = await open(t, { viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true });
+  assert.match(await logo(page), /images\/opentsp-logo-dark\.svg$/);
   await page.selectOption('#example', 'late');
   await page.waitForFunction(() => document.getElementById('source').value.startsWith('; late'));
   await page.click('#run');
@@ -1056,6 +1064,7 @@ test('the one-file build runs from disk without a server', async t => {
   const built = await execute(process.env.PYTHON ?? 'python3', [join(root, 'opentsp-web/build.py'), '--out', join(dir, 'site'), '--single', file], '');
   assert.equal(built.code, 0, built.err);
   const page = await open(t, {}, pathToFileURL(file).href);
+  assert.match(await logo(page), /^data:image\/svg/);
   await page.click('#run');
   await says(page, 'Every result is as expected');
   await page.selectOption('#example', 'block');

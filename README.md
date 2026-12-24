@@ -1,4 +1,9 @@
-# OpenTSP
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/opentsp-logo-dark.svg">
+    <img src="docs/images/opentsp-logo.svg" alt="OpenTSP" width="460">
+  </picture>
+</h1>
 
 OpenTSP is an open-source initiative to build and explore architectures inspired by the Tensor Streaming Processor (TSP). We’re building a workflow that connects formal modeling, fast software simulation, and rapid FPGA prototyping so more people can experiment with how machine-learning accelerators work.
 
@@ -29,7 +34,7 @@ The 2020 paper introduces the functionally sliced processor. The 2022 paper desc
 
 Write a program, run it and watch every cycle on the chip, all in a browser tab. The page runs the Rust simulator compiled to WebAssembly, so nothing is sent to a server. Here an eight-layer TinyStories GPT-2 goes on with a story from an opening typed by the reader, at one simulator run of 16,057 cycles per token.
 
-[![The playground in a browser: an opening is typed, the model writes the story on, and the chip lights up where it works](docs/media/tinystories-playground.gif)](opentsp-web/README.md)
+![The playground in a browser: an opening is typed, the model writes the story on, and the chip lights up where it works](docs/media/tinystories-playground.gif)
 
 The screencast plays at its original speed. [Build and use the playground](opentsp-web/README.md). The TinyStories weights are not in this repository; the guide says [how to add them](opentsp-web/README.md#whole-model-example).
 

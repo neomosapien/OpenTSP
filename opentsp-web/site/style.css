@@ -58,10 +58,11 @@ header {
   gap: 8px;
   padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
 }
-.brand { display: grid; grid-template-columns: 38px auto; column-gap: 11px; align-items: center; margin-inline-end: 14px; }
-.logo { grid-row: 1 / 3; width: 38px; height: 38px; }
-h1 { font-size: 18px; font-weight: 650; letter-spacing: -.02em; align-self: end; }
-.brand p { margin: 0; align-self: start; font-size: 13px; line-height: 1.3; color: var(--soft); }
+.brand { margin-inline-end: 14px; }
+.brand h1 { display: flex; align-items: center; gap: 9px; }
+.logo { display: block; width: auto; height: 34px; }
+h1 { font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
+.brand p { margin: 0; font-size: 13px; line-height: 1.3; color: var(--soft); }
 .pick { flex: 0 1 300px; }
 .pick select { width: 100%; }
 .primary, .primary:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); font-weight: 600; min-width: 80px; }
