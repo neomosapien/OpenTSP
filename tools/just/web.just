@@ -1,4 +1,4 @@
-# The browser playground (opentsp-web). The build needs the Rust target wasm32-unknown-unknown.
+# The browser playground (opentsp-web) and the website (opentsp-site). The builds need the Rust target wasm32-unknown-unknown.
 
 # Build the static site into target/web.
 web-build:
@@ -29,3 +29,15 @@ web-story-test:
     cargo build --release -p tsp-iss
     node --test opentsp-web/tests/story.test.mjs
     node --test --test-name-pattern "writes a story|begins the story" opentsp-web/tests/page.test.mjs
+
+# The website: the homepage (opentsp-site) with the playground in it, into target/site.
+site-build:
+    ${PYTHON:-python3} opentsp-site/build.py
+
+# Build the website and serve it on this machine.
+site-serve port="8080": site-build
+    ${PYTHON:-python3} -m http.server --bind 127.0.0.1 --directory target/site {{port}}
+
+# The recorded run, the links and the numbers of the homepage, and the page in Chromium (Playwright).
+site-test: site-build
+    OPENTSP_WEB=target/site/playground node --test opentsp-site/tests/site.test.mjs
