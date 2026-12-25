@@ -599,9 +599,9 @@ function showStage() {
   $('stage-next').disabled = cycle >= stages.list.at(-1).start;
 }
 
-/** To the cycle a reader asks for. A story that is being written stops: its next word would take the run away. */
+/** To the cycle a reader asks for. A story that is being written stops, its word in progress too: it would take the run away. */
 const jump = t => {
-  if (telling) stop();
+  if (telling || (story && running)) stop();
   pause();
   follow(true);
   goto(t);
@@ -810,8 +810,12 @@ function showWeights() {
   $('attached').replaceChildren(el('b', {}, weights.name), `, ${(weights.bytes.length / 1e6).toFixed(1)} MB of weights, fills the memory first. A line below wins over it. `, remove);
 }
 
+/** Text as an editor holds it: a file of another system can end its lines otherwise. */
+const unix = s => s.replace(/\r\n?/g, '\n');
+
 /** Put a program and its data into the editors. Edits it replaces can be brought back. */
 function load(project, name) {
+  project = { ...project, source: unix(project.source), data: unix(project.data) };
   if (project.source.length + project.data.length > TEXT_LARGEST) throw new Error('This is too large for the editors.');
   const before = { ...request(), example, title, story, lesson: lessons.current };
   // a lesson keeps the program that was made of it
@@ -1225,7 +1229,7 @@ chip.onhover = (h, e) => {
 };
 chip.onpick = h => {
   if (!recording || h.kind === 'unit') return;
-  pause();
+  jump(cycle);
   if (h.kind === 'value') return pick(h);
   // a queue: on to its next instruction, or round to its first
   const { cycle: when } = recording.exec;
@@ -1233,10 +1237,6 @@ chip.onpick = h => {
   const next = list[lowerBound(list, cycle + 1, i => when[i])] ?? list[0];
   if (next !== undefined) goto(when[next]);
 };
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  chip.draw();
-  timeline.draw();
-});
 
 /** What the Run button does: the story writes on by itself, any other program runs once. */
 function start() {

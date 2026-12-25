@@ -1240,4 +1240,43 @@ test('a jump holds its cycle also when the model writes a story', { skip: !exist
   assert.equal(await page.textContent('#play'), 'Play');
   await page.waitForTimeout(500);
   assert.equal(await page.inputValue('#cycle'), '7000');
+  // a jump right after the stop holds, too: the word in progress does not take it back
+  await page.click('#tell');
+  await page.waitForFunction(() => document.getElementById('tell').textContent === 'Stop writing');
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    document.getElementById('tell').click();
+    const slider = document.getElementById('scrub');
+    slider.value = 7000;
+    slider.dispatchEvent(new Event('input'));
+  });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.inputValue('#cycle'), '7000');
+  // the story goes on from there, until a part of the chip is chosen in the view from above
+  await page.click('#tell');
+  await page.waitForFunction(() => document.getElementById('tell').textContent === 'Stop writing');
+  await panel(page, 'chip');
+  const box = await page.locator('#chip').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + 40);
+  assert.equal(await page.textContent('#tell'), 'Write on');
+  const held = await page.inputValue('#cycle');
+  await page.waitForTimeout(1500);
+  assert.equal(await page.inputValue('#cycle'), held);
+});
+
+test('a file with the line ends of Windows is not an edited program', async t => {
+  const page = await open(t);
+  const source = await page.inputValue('#source');
+  const buffer = Buffer.from(source.replaceAll('\n', '\r\n'));
+  await page.setInputFiles('#files', { name: 'windows.ots', mimeType: '', buffer });
+  await page.waitForFunction(() => document.getElementById('example').value === '');
+  assert.equal(await page.inputValue('#source'), source);
+  // neither leaving the page nor another choice loses anything
+  const asks = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  assert.equal(await asks(), false);
+  await page.selectOption('#example', 'chain');
+  await says(page, 'Ready');
+  assert.equal(await page.isVisible('#notice'), false);
+  await edit(page, 'bundle', ' bundle');
+  assert.equal(await asks(), true);
 });

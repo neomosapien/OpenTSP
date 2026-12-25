@@ -97,7 +97,6 @@ test('highlighting keeps the text and escapes it', () => {
     ['ots', '  MXM[0].LW: lw.i8 W:0 ; <b> & "x"'],
     ['ots', 'bundle @cycle=12 {'],
     ['data', '4:0x10 5:1 = f32 -1.5e-3 random 7 <img src=x>'],
-    ['json', '  "a": {"b": -1.5, "c": "<i>"},'],
   ]) {
     const html = highlight(line, LANGUAGES[language]);
     assert.equal(plain(html), line);

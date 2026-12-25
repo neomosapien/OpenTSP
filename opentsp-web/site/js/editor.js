@@ -25,13 +25,7 @@ const DATA = [
   [/^[A-Za-z_]\w*/, ''],
 ];
 
-const JSON_RULES = [
-  [/^"[^"]*"(?=\s*:)/, 'queue'],
-  [/^"[^"]*"/, 'word'],
-  [/^-?\d+(\.\d+)?/, 'number'],
-];
-
-export const LANGUAGES = { ots: OTS, data: DATA, json: JSON_RULES };
+export const LANGUAGES = { ots: OTS, data: DATA };
 
 /** `line` as HTML with a class per token. */
 export function highlight(line, rules) {
@@ -81,7 +75,6 @@ export class Editor {
     this.root = el('div', { class: 'editor' }, this.gutter, el('div', { class: 'code' }, this.layer, this.area, this.probe));
     host.append(this.root);
     this.onchange = () => {};
-    this.oncaret = () => {};
     this.online = () => {};
     this.area.addEventListener('input', () => {
       this.#read();
@@ -101,7 +94,6 @@ export class Editor {
       if (n) this.online(n);
     });
     this.gutter.addEventListener('wheel', e => (this.area.scrollTop += e.deltaY), { passive: true });
-    for (const kind of ['keyup', 'click', 'focus']) this.area.addEventListener(kind, () => this.oncaret(this.caretLine));
     this.resized = new ResizeObserver(() => {
       this.#char = this.probe.getBoundingClientRect().width / 100 || 8;
       this.draw();
@@ -124,14 +116,6 @@ export class Editor {
     this.area.scrollTop = this.area.scrollLeft = 0;
     this.area.setSelectionRange(0, 0);
     this.#read();
-  }
-
-  get caretLine() {
-    return this.area.value.slice(0, this.area.selectionStart).split('\n').length;
-  }
-
-  line(n) {
-    return this.#lines[n - 1] ?? '';
   }
 
   /** `marks`: [{line, kind: 'error' | 'warning', text}]. */

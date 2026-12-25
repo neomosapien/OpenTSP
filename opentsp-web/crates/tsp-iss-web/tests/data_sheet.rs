@@ -82,6 +82,7 @@ fn a_bad_statement_is_refused_at_its_line() {
         ("x = i16 1", 1, "whole vectors"),
         ("x = hex 123", 1, "even number"),
         ("x = hex zz", 1, "not two hex digits"),
+        ("x = hex +f", 1, "not two hex digits"),
         ("x = i8", 1, "no values"),
         ("88:0 = i8 1", 1, "88:0"),
         ("0:256 = i8 1", 1, "0:256"),

@@ -91,7 +91,8 @@ export class Chip {
   constructor(canvas) {
     this.canvas = canvas;
     this.#picture.src = 'images/above.webp';
-    this.#picture.decode().then(() => this.draw());
+    // without the picture the page works all the same
+    this.#picture.decode().then(() => this.draw(), () => {});
     this.machine = null;
     this.recording = null;
     this.cycle = 0;

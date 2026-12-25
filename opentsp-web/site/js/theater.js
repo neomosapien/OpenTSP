@@ -72,7 +72,7 @@ export class Theater {
     this.#picture.decode().then(() => {
       this.#key = null;
       this.draw();
-    });
+    }, () => {}); // without it the values are drawn all the same
     const resized = new ResizeObserver(() => this.draw());
     resized.observe(canvas);
     resized.observe(book);

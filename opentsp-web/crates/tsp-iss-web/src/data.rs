@@ -317,7 +317,10 @@ fn fill(spec: &str, words: usize, vlanes: usize) -> Result<(Type, Vec<Vec<u8>>),
         let mut bytes = vec![0u8; words * vlanes];
         for (k, b) in bytes.iter_mut().enumerate().take(digits.len() / 2) {
             let pair = &digits[2 * k..2 * k + 2];
-            *b = u8::from_str_radix(pair, 16).map_err(|_| format!("hex: {pair:?} is not two hex digits"))?;
+            // the parser alone would take a sign for a digit
+            let digits = pair.bytes().all(|d| d.is_ascii_hexdigit());
+            let byte = u8::from_str_radix(pair, 16).ok().filter(|_| digits);
+            *b = byte.ok_or_else(|| format!("hex: {pair:?} is not two hex digits"))?;
         }
         return Ok((ty, bytes.chunks(vlanes).map(<[u8]>::to_vec).collect()));
     }

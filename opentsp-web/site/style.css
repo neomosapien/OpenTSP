@@ -170,7 +170,7 @@ main {
 .dock .strip > i { display: none; }
 
 /* the panels over the chip */
-.sheet { grid-area: scene-start / scene-start / foot-end / foot-end; z-index: 4; min-height: 0; margin-bottom: 14px; padding: 20px 22px; overflow: auto; background: #1c1c1fd9; animation: enter .35s cubic-bezier(.2, .8, .2, 1); scrollbar-color: #48484c transparent; }
+.sheet { grid-area: scene-start / scene-start / foot-end / foot-end; z-index: 4; min-height: 0; margin-bottom: 14px; padding: 20px 22px; overflow: auto; background: #1a1a1df2; animation: enter .35s cubic-bezier(.2, .8, .2, 1); scrollbar-color: #48484c transparent; }
 @keyframes enter { from { opacity: 0; transform: translateX(30px) scale(.985); } }
 .sheet > h2 { margin-bottom: 14px; font-size: 24px; letter-spacing: -.035em; }
 .close { position: sticky; float: inline-end; z-index: 3; top: 0; width: 34px; min-height: 34px; margin: -4px -6px -30px 10px; padding: 0; background: #3a3a3ee6; }
