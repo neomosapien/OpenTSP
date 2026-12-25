@@ -8,6 +8,7 @@ import 'tools/just/replay.just'
 import 'tools/just/serving-generic.just'
 import 'tools/just/formal-proofs.just'
 import 'tools/just/chips-links.just'
+import 'tools/just/web.just'
 
 # Install this checkout's Python reference and toolchain packages in the active toolchain environment.
 python-setup:
@@ -642,7 +643,7 @@ vllm-programs:
 # 20 tokens: first with the synthetic weights (token IDs, dumped words and logits match the NumPy reference), then with the real checkpoint
 # (compare the reference, PyTorch with f16-rounded inputs, and the original fp32
 # model; a visible SKIP when the checkpoint, PyTorch or transformers is absent) and prints the story. `WEIGHTS=synthetic`
-# or `WEIGHTS=real` runs one of the two. About 1 s per token on the ISS (the step is 91 080 cycles).
+# or `WEIGHTS=real` runs one of the two. About 0.3 s per token on the ISS (the step is 15 176 cycles).
 showcase-decode n="20" weights="both" prompt="":
     #!/usr/bin/env bash
     set -euo pipefail

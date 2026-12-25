@@ -1,4 +1,9 @@
-# OpenTSP
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/opentsp-logo-dark.svg">
+    <img src="docs/images/opentsp-logo.svg" alt="OpenTSP" width="460">
+  </picture>
+</h1>
 
 OpenTSP is an open-source initiative to build and explore architectures inspired by the Tensor Streaming Processor (TSP). We’re building a workflow that connects formal modeling, fast software simulation, and rapid FPGA prototyping so more people can experiment with how machine-learning accelerators work.
 
@@ -24,6 +29,14 @@ The 2020 paper introduces the functionally sliced processor. The 2022 paper desc
 
 - Dennis Abts et al., [*Think Fast: A Tensor Streaming Processor (TSP) for Accelerating Deep Learning Workloads*](https://doi.org/10.1109/ISCA45697.2020.00023), ISCA 2020.
 - Dennis Abts, Garrin Kimmell, Andrew Ling, et al., [*A Software-defined Tensor Streaming Multiprocessor for Large-scale Machine Learning*](https://doi.org/10.1145/3470496.3527405), ISCA 2022.
+
+## Browser playground
+
+Write a program, run it and watch every cycle on the chip, all in a browser tab. The page runs the Rust simulator compiled to WebAssembly, so nothing is sent to a server. Here an eight-layer TinyStories GPT-2 goes on with a story from an opening typed by the reader, at one simulator run of 16,057 cycles per token.
+
+![The playground in a browser: an opening is typed, the model writes the story on, and the program and the chip light up where it works](docs/media/tinystories-playground.gif)
+
+The screencast plays at its original speed. [Build and use the playground](opentsp-web/README.md). The TinyStories weights are not in this repository; the guide says [how to add them](opentsp-web/README.md#whole-model-example).
 
 ## Four-chip GPT-2 demo
 
@@ -76,6 +89,7 @@ Pass external `.safetensors` weight packages with `--weights`. The assembler exi
 
 - [Install and build](docs/installation.md) on macOS, Linux or in an Ubuntu container.
 - [Run the demos](docs/demos.md) for four-chip GPT-2 and single-chip TinyStories, including HTTP usage and the serving package layout.
+- [Try programs in a browser tab](opentsp-web/README.md) with the playground: edit, run, and watch each cycle on the chip.
 - [Write and inspect programs](opentsp-sw-toolchain/README.md) with the assembler, kernel cookbook and Schedule Explorer.
 - [Choose a test suite](docs/testing.md) by the behavior you need to check. The [assurance notes](docs/assurance.md) explain the coverage and its limits.
 
