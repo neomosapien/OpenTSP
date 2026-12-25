@@ -14,7 +14,7 @@ import { file, reduce, simulate, text } from '../record.mjs';
 const site = join(root, 'target/site');
 const html = readFileSync(join(site, 'index.html'), 'utf8');
 const read = path => readFileSync(join(root, path), 'utf8');
-const REPOSITORY = 'https://github.com/neomosapien/OpenTSP';
+const REPOSITORY = 'https://github.com/neomosapiens/OpenTSP';
 const TYPES = { '.svg': 'image/svg+xml', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 
 /** The anchor that GitHub gives a heading. */
