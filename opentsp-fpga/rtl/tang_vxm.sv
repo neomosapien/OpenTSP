@@ -14,11 +14,13 @@ module tang_vxm (
     input  logic [5:0]        fn,                        // of vxm_lane, or of vxm_func
     input  logic [3:0]        t, d,
     input  logic [1:0]        rot_a, rot_b, rot_m,       // bank of each operand's first plane
+    input  logic [1:0]        rot_d,                     // of the result's; a Reduce wants it until fold_done
     input  logic [3:0][255:0] q,                         // stream register banks
     input  logic              acc_valid,                 // matrix result for `serial`
     input  logic [4:0]        acc_lane,
     input  logic [31:0]       acc_value,
-    output logic [3:0][255:0] lanes,                     // byte planes
+    input  logic [1:0]        acc_rot,
+    output logic [3:0][255:0] lanes,                     // by bank
     output logic [3:0][255:0] serial,
     output logic              fold_done,
     output logic              busy                       // the function unit holds results
@@ -26,11 +28,11 @@ module tang_vxm (
     localparam logic [1:0] FUNC = 1, REDUCE = 2;
 
     // -- the operation, held until the next one starts, and its copies for later stages
-    localparam int OW = 22;
+    localparam int OW = 24;
     logic [9:1][OW-1:0] op;                                                  // op[k] is valid from clock k
     logic [6:1] st;
     always_ff @(posedge clk) begin
-        if (start) op[1] <= {kind, fn, t, d, rot_a, rot_b, rot_m};
+        if (start) op[1] <= {kind, fn, t, d, rot_d, rot_a, rot_b, rot_m};
         for (int i = 2; i <= 9; i++) op[i] <= op[i-1];
         st <= {st[5:1], start & !reset};
     end
@@ -88,9 +90,9 @@ module tang_vxm (
                 sb[p][k] <= fb[k][{beat_b, 3'(p), 3'b0}+:8];
                 sm[p][k] <= fm[k][{beat_m, 3'(p), 3'b0}+:8];
             end
-            ra[p] <= planes(sa[p], op[6][5:4], used(op[6][13:10]));
-            rb[p] <= planes(sb[p], op[7][3:2], used(op[7][13:10]));
-            rm[p] <= planes(sm[p], op[8][1:0], used(op[8][13:10]));
+            ra[p] <= planes(sa[p], op[6][5:4], used(op[6][15:12]));
+            rb[p] <= planes(sb[p], op[7][3:2], used(op[7][15:12]));
+            rm[p] <= planes(sm[p], op[8][1:0], used(op[8][15:12]));
             a1[p] <= ra[p];
             a[p]  <= a1[p];
             b[p]  <= rb[p];
@@ -105,22 +107,23 @@ module tang_vxm (
     // -- the lanes
     logic [7:0][31:0] r;
     for (genvar p = 0; p < 8; p++) begin : g_lane
-        vxm_lane u_lane (.clk, .fn(op[9][19:14]), .t(op[9][13:10]), .d(op[9][9:6]), .x(a[p]), .y(b[p]), .m(rm[p]), .r(r[p]));
+        vxm_lane u_lane (.clk, .fn(op[9][21:16]), .t(op[9][15:12]), .d(op[9][11:8]), .x(a[p]), .y(b[p]), .m(rm[p]), .r(r[p]));
     end
     logic v18;
-    logic [1:0] b18;
-    delay #(.W(3), .N(13)) u_beat (.clk, .d({run & !serial_op, e[4:3]}), .q({v18, b18}));
+    logic [1:0] b18, rot18;
+    delay #(.W(5), .N(13)) u_beat (.clk, .d({run & !serial_op, e[4:3], op[5][7:6]}), .q({v18, b18, rot18}));
     always_ff @(posedge clk)
         if (v18)
             for (int p = 0; p < 8; p++)
-                for (int k = 0; k < 4; k++) lanes[k][{b18, 3'(p), 3'b0}+:8] <= r[p][8*k+:8];
+                for (int k = 0; k < 4; k++) lanes[k][{b18, 3'(p), 3'b0}+:8] <= r[p][{2'(k) - rot18, 3'b0}+:8];
 
     // -- the function unit
     logic f_in, f_valid;
     logic [4:0] f_lane, f_tag;
+    logic [1:0] f_rot;
     logic [31:0] f_value;
     delay #(.W(6), .N(3)) u_lane_number (.clk, .d({run & op[5][OW-1-:2] == FUNC, e}), .q({f_in, f_lane}));
-    vxm_func u_func (.clk, .reset, .in_valid(f_in), .fn(op[8][15:14]), .in_tag(f_lane), .x(tx), .out_valid(f_valid), .out_tag(f_tag),
+    vxm_func #(.TAG(7)) u_func (.clk, .reset, .in_valid(f_in), .fn(op[8][17:16]), .in_tag({op[8][7:6], f_lane}), .x(tx), .out_valid(f_valid), .out_tag({f_rot, f_tag}),
                      .r(f_value), .busy);
 
     // -- Reduce: two folds of sixteen lanes each, in fifteen steps of eleven clocks after the first element. An element that is asked
@@ -156,20 +159,24 @@ module tang_vxm (
     logic s_valid;
     logic [4:0] s_lane;
     logic [31:0] s_value;
+    logic [1:0] s_rot;
     always_comb begin
         s_valid = acc_valid | f_valid | (folding & phase >= 14);
         s_lane = acc_lane;
         s_value = acc_value;
+        s_rot = acc_rot;
         if (f_valid) begin
             s_lane = f_tag;
             s_value = f_value;
+            s_rot = f_rot;
         end else if (folding) begin
             s_lane = {phase[0], 4'd0};
             s_value = phase[0] ? sum[1] : sum[0];
+            s_rot = rot_d;
         end
     end
     always_ff @(posedge clk)
         for (int l = 0; l < 32; l++)
             if (clear | (s_valid & s_lane == 5'(l)))
-                for (int k = 0; k < 4; k++) serial[k][8*l+:8] <= clear ? 8'd0 : s_value[8*k+:8];
+                for (int k = 0; k < 4; k++) serial[k][8*l+:8] <= clear ? 8'd0 : s_value[{2'(k) - s_rot, 3'b0}+:8];
 endmodule

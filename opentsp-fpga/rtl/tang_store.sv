@@ -39,7 +39,7 @@ module tang_store (
     end
 
     for (genvar b = 0; b < 4; b++) begin : g_bank
-        (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] mem[1024];
+        (* ram_style = "block", syn_ramstyle = "block_ram", no_rw_check *) logic [255:0] mem[1024];
         logic [9:0] ra, ra2;
         logic [255:0] r;
         always_comb begin
@@ -52,6 +52,15 @@ module tang_store (
             q[b] <= r;
             if (wr[b]) mem[wr_word[b]] <= wr_data[b];
         end
+`ifdef VERILATOR
+        // the memory does not say what a read returns in the clock in which the word is written, so programs must not get here
+        logic reads;
+        always_ff @(posedge clk) begin
+            reads <= rd_banks1[0][b] | rd_banks1[1][b];
+            for (int g = 0; g < 4; g++) if (put1[g] & put_bank1[g] == 2'(b)) reads <= 1'b1;
+            if (reads & wr[b] & wr_word[b] == ra2) $fatal(1, "stream register word %0d of bank %0d is read and written in one clock", ra2, b);
+        end
+`endif
     end
 
     logic [3:0][2:0][255:0] pairs;                                           // what the slices' memories read
@@ -68,11 +77,11 @@ module tang_store (
         end
         delay #(.W(1), .N(2)) u_put6 (.clk, .d(put4), .q(put6));
         for (genvar p = 0; p < 3; p++) begin : g_pair
-            (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] mem[512] /* verilator public_flat_rd */;
+            (* ram_style = "block", syn_ramstyle = "block_ram", no_rw_check *) logic [255:0] mem[512] /* verilator public_flat_rd */;
             logic [255:0] r;
             always_ff @(posedge clk) begin
                 if (put6 & at6[10:9] == 2'(p)) mem[at6[8:0]] <= d6;
-                r <= mem[at6[8:0]];
+                else r <= mem[at6[8:0]];
                 pairs[g][p] <= r;
             end
         end

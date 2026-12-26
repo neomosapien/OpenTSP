@@ -36,7 +36,7 @@ module tang_core (
 `include "tang.svh"
     // Clocks from the start of an operation to the stream register banks' write stage. The planes of results from the vector unit are
     // rotated into bank order one clock before.
-    localparam int W_COMMON = 10, W_VXM = 23, W_ACC = 46, W_FOLD = 3, W_EXP = 41 + 27, W_TANH = 41 + 47, W_RSQRT = 41 + 31;
+    localparam int W_COMMON = 10, W_VXM = 22, W_ACC = 45, W_FOLD = 2, W_EXP = 40 + 27, W_TANH = 40 + 47, W_RSQRT = 40 + 31;
 
     logic restart;
     always_ff @(posedge clk) restart <= start & !reset;
@@ -180,7 +180,7 @@ module tang_core (
 
     // -- reservations: entry k is about the clock k clocks from now ------------------------------------------------------------------
     logic [3:0][W_TANH:0] slot;                                              // write stage of a stream register bank
-    logic [W_TANH:0] turn_v, turn_s;                                         // the rotation, for lane results or serial results
+    logic [W_TANH:0] turn_v, turn_s;                                         // the write is of lane results or serial results
     function automatic logic clear_at(input logic [3:0][W_TANH:0] s, input logic [3:0] need, input int k);
         clear_at = !((s[0][k] & need[0]) | (s[1][k] & need[1]) | (s[2][k] & need[2]) | (s[3][k] & need[3]));
     endfunction
@@ -201,12 +201,12 @@ module tang_core (
     assign v_free = v_wait == 0;
     always_comb begin
         case (v_kind)
-            LANES: v_fits = !turn_v[W_VXM-1] & !turn_s[W_VXM-1] & clear_at(slot, vd_banks, W_VXM);
+            LANES: v_fits = !turn_v[W_VXM] & !turn_s[W_VXM] & clear_at(slot, vd_banks, W_VXM);
             FUNC: begin
                 case (v_fn[1:0])
-                    2'd0: v_fits = !turn_v[W_TANH-1] & !turn_s[W_TANH-1] & clear_at(slot, vd_banks, W_TANH);
-                    2'd1: v_fits = !turn_v[W_EXP-1] & !turn_s[W_EXP-1] & clear_at(slot, vd_banks, W_EXP);
-                    default: v_fits = !turn_v[W_RSQRT-1] & !turn_s[W_RSQRT-1] & clear_at(slot, vd_banks, W_RSQRT);
+                    2'd0: v_fits = !turn_v[W_TANH] & !turn_s[W_TANH] & clear_at(slot, vd_banks, W_TANH);
+                    2'd1: v_fits = !turn_v[W_EXP] & !turn_s[W_EXP] & clear_at(slot, vd_banks, W_EXP);
+                    default: v_fits = !turn_v[W_RSQRT] & !turn_s[W_RSQRT] & clear_at(slot, vd_banks, W_RSQRT);
                 endcase
                 v_fits = v_fits & (serial_out == 0 | (!serial_acc & serial_out < 3 & (func_last == v_fn[1:0])));
             end
@@ -217,7 +217,7 @@ module tang_core (
     logic v_can;                                                             // it wants its first operand now
     assign v_can = v_due & v_free & !v_open & v_kind != FETCH;
     assign v_start = v_can & v_fits;
-    assign fold_out = folded & clear_at(slot, vd_banks, W_FOLD) & !turn_v[W_FOLD-1] & !turn_s[W_FOLD-1];
+    assign fold_out = folded & clear_at(slot, vd_banks, W_FOLD) & !turn_v[W_FOLD] & !turn_s[W_FOLD];
     always_comb begin
         case (v_kind)
             LANES: v_take = v_operands == 1 ? v_start : v_open & v_part == v_operands - 2'd1;
@@ -256,11 +256,12 @@ module tang_core (
     logic [14:0] x_group, rd_group;
     logic [3:0] x_banks, iw_banks;
     logic fetch_ok;
+    logic [1:0] switch_wait;                                                 // clocks until the switch unit can start
     assign u_switch = u_kind == U_SXM | u_kind == U_MAP;
     assign fetch_ok = text_idle & second == 0;
     assign x_second = second == 2;
     assign x_vfetch = v_due & v_kind == FETCH & fetch_ok;
-    assign x_unit = u_due & (u_kind == U_ABC ? abc_room : u_kind == U_FETCH ? fetch_ok : u_switch);
+    assign x_unit = u_due & (u_kind == U_ABC ? abc_room : u_kind == U_FETCH ? fetch_ok : u_switch & switch_wait == 0);
     assign x_send = c_due & !c_rx & egress_room;
     logic pick_v, pick_u, pick_c;
     assign pick_v = !x_second & x_vfetch;
@@ -312,7 +313,7 @@ module tang_core (
     // -- the unit events that read no streams now
     logic iw_push, acc_push;
     assign iw_push = u_due & u_kind == U_IWS & iw_room;
-    assign acc_push = u_due & u_kind == U_ACC & acc_ready & !turn_v[W_ACC-1] & !turn_s[W_ACC-1] & clear_at(slot, 4'b1111, W_ACC)
+    assign acc_push = u_due & u_kind == U_ACC & acc_ready & !turn_v[W_ACC] & !turn_s[W_ACC] & clear_at(slot, 4'b1111, W_ACC)
                       & (serial_out == 0 | (serial_acc & serial_out < 3)) & !(v_can & v_kind != LANES) & !(v_open & v_kind == REDUCE);
 
     // -- the end of a cycle
@@ -340,6 +341,7 @@ module tang_core (
         end
         if (v_open & v_kind == REDUCE) v_wait <= v_take ? 6'd3 : 6'd63;
         folded <= (folded | fold_done) & !fold_out;
+        switch_wait <= pick_u & x_go & u_switch ? 2'd3 : switch_wait == 0 ? 2'd0 : switch_wait - 2'd1;
 
         second <= x_second & x_go ? 2'd0 : (pick_v | (pick_u & u_kind == U_FETCH)) & x_go ? (advance ? 2'd2 : 2'd1)
                   : advance & second == 1 ? 2'd2 : second;
@@ -360,10 +362,10 @@ module tang_core (
             if ((x_go & x_writes & ud_banks[b]) | (rx_go & cg_banks[b])) slot[b][W_COMMON-1] <= 1'b1;
             for (int g = 0; g < 4; g++) if (m_get[g] & m_banks[g][b]) slot[b][W_COMMON-1] <= 1'b1;
         end
-        if (v_start & v_kind == LANES) turn_v[W_VXM-2] <= 1'b1;
-        if (v_start & v_kind == FUNC) turn_s[(v_fn[1:0] == 0 ? W_TANH : v_fn[1:0] == 1 ? W_EXP : W_RSQRT)-2] <= 1'b1;
-        if (fold_out) turn_s[W_FOLD-2] <= 1'b1;
-        if (acc_push) turn_s[W_ACC-2] <= 1'b1;
+        if (v_start & v_kind == LANES) turn_v[W_VXM-1] <= 1'b1;
+        if (v_start & v_kind == FUNC) turn_s[(v_fn[1:0] == 0 ? W_TANH : v_fn[1:0] == 1 ? W_EXP : W_RSQRT)-1] <= 1'b1;
+        if (fold_out) turn_s[W_FOLD-1] <= 1'b1;
+        if (acc_push) turn_s[W_ACC-1] <= 1'b1;
         serial_out <= serial_out + 3'(v_starts_serial | acc_push | fold_out) - 3'(turn_s[0]);
         if (v_starts_serial | acc_push) serial_acc <= acc_push;
 
@@ -378,6 +380,7 @@ module tang_core (
             v_wait <= '0;
             v_open <= 1'b0;
             folded <= 1'b0;
+            switch_wait <= '0;
             second <= '0;
             slot <= '0;
             turn_v <= '0;
@@ -417,8 +420,13 @@ module tang_core (
                                              x_go & (x_second | pick_v | (pick_u & u_kind == U_FETCH)), pick_c & x_go,
                                              rd_group[10:9] + rd_group[4:3]}), .q({x_iw4, x_abc4, x_text4, x_send4, x_first4}));
     logic [1:0][255:0] pair;
+    logic x_sxm4;
+    logic [255:0] first, to_switch;                                          // to_switch: held for the switch unit
+    delay #(.W(1), .N(4)) u_x_sxm (.clk, .d(pick_u & u_switch & x_go), .q(x_sxm4));
+    assign first = q[x_first4];
     always_ff @(posedge clk) begin
-        pair[0] <= q[x_first4];
+        if (x_sxm4) to_switch <= first;
+        pair[0] <= first;
         pair[1] <= q[x_first4 + 2'd1];
         x_iw5 <= x_iw4 & !reset & !restart;
         x_abc5 <= x_abc4 & !reset & !restart;
@@ -431,15 +439,24 @@ module tang_core (
     logic acc_valid;
     logic [4:0] acc_lane;
     logic [31:0] acc_value;
+    logic [1:0] acc_rots[4];                                                 // bank of the first plane of the sums on their way
+    logic [1:0] acc_wp, acc_rp;
+    always_ff @(posedge clk) begin
+        if (acc_push) acc_rots[acc_wp] <= ud[10:9] + ud[4:3];
+        if (acc_push) acc_wp <= acc_wp + 2'd1;
+        if (acc_valid & &acc_lane) acc_rp <= acc_rp + 2'd1;
+        if (reset | restart) {acc_wp, acc_rp} <= '0;
+    end
     tang_vxm u_vxm (.clk, .reset(reset | restart), .start(v_start), .kind(v_kind), .fn(v_fn), .t(v_t), .d(v_d),
-                    .rot_a(va[10:9] + va[4:3]), .rot_b(vb[10:9] + vb[4:3]), .rot_m(vm[10:9] + vm[4:3]), .q,
+                    .rot_a(va[10:9] + va[4:3]), .rot_b(vb[10:9] + vb[4:3]), .rot_m(vm[10:9] + vm[4:3]),
+                    .rot_d(vd[10:9] + vd[4:3]), .acc_rot(acc_rots[acc_rp]), .q,
                     .acc_valid, .acc_lane, .acc_value, .lanes, .serial, .fold_done, .busy(func_busy));
     tang_mxm u_mxm (.clk, .reset(reset | restart), .advance, .iw_push, .iw_group(us), .iw_room, .iw_overdue, .iw_pending,
                     .iw_read(iw_group), .iw_take(iw_go), .abc_push(pick_u & x_go & u_kind == U_ABC), .abc_room, .w_valid(x_iw5),
                     .x_valid(x_abc5), .pair, .acc_ready, .acc_push, .acc_add(u_param[1]), .acc_index(u_param[0]), .acc_valid, .acc_lane,
                     .acc_value, .idle(mxm_idle));
     logic [255:0] switched;
-    tang_sxm u_sxm (.clk, .op(u_op), .param(u_param), .load(pick_u & x_go & u_kind == U_MAP), .x(pair[0]), .r(switched));
+    tang_sxm u_sxm (.clk, .reset(reset | restart), .start(pick_u & x_go & u_switch), .op(u_op), .param(u_param), .x(to_switch), .r(switched));
 
     // -- the host FIFOs --------------------------------------------------------------------------------------------------------------
     (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] ingress[512];
@@ -540,15 +557,13 @@ module tang_core (
     end
 
     // -- results into the stream registers ------------------------------------------------------------------------------------------------
-    // the rotation: the destination of the oldest lane or serial result
+    // the destinations of the lane and serial results, oldest first, one clock before the write
     logic [14:0] lane_to[8], serial_to[4];
     logic [2:0] lane_wp, lane_rp;
     logic [1:0] serial_wp, serial_rp;
     logic [14:0] to;
-    logic [3:0][255:0] turned;
-    logic [3:0][9:0] turned_word;
-    logic [3:0] turned_banks;
-    assign to = turn_v[0] ? lane_to[lane_rp] : serial_to[serial_rp];
+    logic [3:0][9:0] to_word;
+    assign to = turn_v[1] ? lane_to[lane_rp] : serial_to[serial_rp];
     always_ff @(posedge clk) begin
         if (v_start & v_kind == LANES) begin
             lane_to[lane_wp] <= vd;
@@ -558,13 +573,9 @@ module tang_core (
             serial_to[serial_wp] <= acc_push ? ud : vd;
             serial_wp <= serial_wp + 2'd1;
         end
-        if (turn_v[0]) lane_rp <= lane_rp + 3'd1;
-        if (turn_s[0]) serial_rp <= serial_rp + 2'd1;
-        turned_banks <= turn_v[0] | turn_s[0] ? banks(to) : 4'd0;
-        for (int b = 0; b < 4; b++) begin
-            turned[b] <= turn_v[0] ? lanes[2'(b) - to[10:9] - to[4:3]] : serial[2'(b) - to[10:9] - to[4:3]];
-            turned_word[b] <= word(2'(b), to);
-        end
+        if (turn_v[1]) lane_rp <= lane_rp + 3'd1;
+        if (turn_s[1]) serial_rp <= serial_rp + 2'd1;
+        for (int b = 0; b < 4; b++) to_word[b] <= word(2'(b), to);
         if (reset | restart) begin
             lane_wp <= '0;
             lane_rp <= '0;
@@ -574,27 +585,36 @@ module tang_core (
     end
 
     // the switch unit's result or the host's vector
-    logic x_writes9, common_sxm;
-    logic [255:0] switched9, common;
-    delay #(.W(256), .N(3)) u_switched (.clk, .d(switched), .q(switched9));
-    delay #(.W(1), .N(9)) u_common (.clk, .d(x_writes), .q(common_sxm));
-    assign x_writes9 = common_sxm;
-    always_ff @(posedge clk) common <= x_writes9 ? switched9 : in2;
+    logic x_writes9;
+    logic [255:0] common;
+    delay #(.W(1), .N(9)) u_common (.clk, .d(x_writes), .q(x_writes9));
+    always_ff @(posedge clk) common <= x_writes9 ? switched : in2;
 
-    // the bank's write: a slice group, the common register or the rotated result
+    // the bank's write: a slice group, the common register, or lane or serial results
     for (genvar b = 0; b < 4; b++) begin : g_write
-        logic [14:0] c, c10;                                                 // {used, common register, slice group, word}
+        logic [14:0] c, c9;                                                  // {used, common register, slice group, word}
+        logic [2:0] from;
+        logic [9:0] at;
+        logic common10;
         always_comb begin
             c = '0;
             if (x_go & x_writes & ud_banks[b]) c = {1'b1, 1'b1, 3'd0, word(2'(b), ud)};
             if (rx_go & cg_banks[b]) c = {1'b1, 1'b1, 3'd0, word(2'(b), cg)};
             for (int g = 0; g < 4; g++) if (m_get[g] & m_banks[g][b]) c = {1'b1, 1'b0, 3'(g), m_from[g]};
         end
-        delay #(.W(15), .N(W_COMMON)) u_c (.clk, .d(c), .q(c10));
+        delay #(.W(15), .N(W_COMMON - 1)) u_c (.clk, .d(c), .q(c9));
         always_ff @(posedge clk) begin
-            wr[b] <= (c10[14] | turned_banks[b]) & !reset;
-            wr_word[b] <= c10[14] ? c10[9:0] : turned_word[b];
-            wr_data[b] <= !c10[14] ? turned[b] : c10[13] ? common : slice[c10[11:10]];
+            common10 <= c9[14];
+            at <= c9[9:0];
+            from <= c9[14] ? {c9[13], c9[13] ? 2'd0 : c9[11:10]} : turn_v[1] ? 3'd5 : 3'd6;
+            wr[b] <= slot[b][0] & !reset;
+            wr_word[b] <= common10 ? at : to_word[b];
+            case (from)
+                3'd0, 3'd1, 3'd2, 3'd3: wr_data[b] <= slice[from[1:0]];
+                3'd4: wr_data[b] <= common;
+                3'd5: wr_data[b] <= lanes[b];
+                default: wr_data[b] <= serial[b];
+            endcase
         end
     end
 endmodule
