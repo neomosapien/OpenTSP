@@ -2,7 +2,8 @@
 //! Test vectors for the arithmetic RTL, with results from `tsp-numerics`: records of little-endian `u32` words on stdout, the
 //! inputs of the unit and then its expected result.
 //!
-//! usage: tang-vectors lane|dot|exp|tanh|rsqrt|log COUNT [SEED] [--fault]
+//! usage: tang-vectors lane|dot|exp|tanh|rsqrt COUNT [SEED] [--fault]
+//!        tang-vectors exp|tanh|rsqrt --from X COUNT      COUNT consecutive inputs from the bit pattern X (hexadecimal)
 //!
 //! `--fault` flips one bit of the result in the middle of the stream, which the testbench must report.
 
@@ -50,8 +51,8 @@ fn element(r: &mut Random, t: EType, near: u32) -> u32 {
             1 => sign | top,
             2 => sign | top | (r.next() & ((1 << fraction) - 1)),
             3 => sign | (r.next() & ((1 << fraction) - 1)),
-            4 => sign | top - 1 - r.below(4),
-            5 => sign | (1 << fraction) - 2 + r.below(4),
+            4 => sign | (top - 1 - r.below(4)),
+            5 => sign | ((1 << fraction) - 2 + r.below(4)),
             6 => sign | (r.next() & (mask >> 1) & !((1 << fraction) - 1)),
             7 | 8 => (near ^ (r.next() & (1 << (bits - 1)))).wrapping_add(r.below(7)).wrapping_sub(3) & mask,
             // an exponent within the reach of the alignment
@@ -140,16 +141,36 @@ fn function(op: u32, count: usize, r: &mut Random, emit: &mut dyn FnMut(&[u32]))
             1 => r.next(),
             _ => (r.next() & 0x807f_ffff) | (100 + r.below(36)) << 23,
         };
-        let x = if op >= 23 && i % 16 != 0 { x & 0x7fff_ffff } else { x };
+        let x = if op == 23 && i % 16 != 0 { x & 0x7fff_ffff } else { x };
         emit(&[op, x, fp_transcendental(op, tsp_numerics::fp::FMT32, x)]);
+    }
+}
+
+fn consecutive(name: &str, from: u32, count: u32) {
+    let op = match name {
+        "tanh" => 21,
+        "exp" => 22,
+        _ => 23,
+    };
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, std::io::stdout().lock());
+    for x in from..from + count {
+        let mut record = [0u8; 12];
+        for (d, v) in record.chunks_mut(4).zip([op, x, fp_transcendental(op, tsp_numerics::fp::FMT32, x)]) {
+            d.copy_from_slice(&v.to_le_bytes());
+        }
+        out.write_all(&record).expect("the reader stopped");
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.get(1).is_some_and(|a| a == "--from") {
+        let from = u32::from_str_radix(&args[2], 16).expect("a hexadecimal bit pattern");
+        return consecutive(&args[0], from, args[3].parse().expect("a count"));
+    }
     let fault = args.iter().any(|a| a == "--fault");
     let args: Vec<&String> = args.iter().filter(|a| *a != "--fault").collect();
-    let usage = "usage: tang-vectors lane|dot|exp|tanh|rsqrt|log COUNT [SEED] [--fault]";
+    let usage = "usage: tang-vectors lane|dot|exp|tanh|rsqrt COUNT [SEED] [--fault]";
     let count: usize = args.get(1).expect(usage).parse().expect(usage);
     let seed: u64 = args.get(2).map_or(1, |s| s.parse().expect(usage));
     let mut r = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -173,7 +194,6 @@ fn main() {
         "tanh" => function(21, count, &mut r, &mut emit),
         "exp" => function(22, count, &mut r, &mut emit),
         "rsqrt" => function(23, count, &mut r, &mut emit),
-        "log" => function(24, count, &mut r, &mut emit),
         _ => panic!("{usage}"),
     }
 }
