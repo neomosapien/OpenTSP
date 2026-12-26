@@ -39,73 +39,73 @@
       "d_skew": 0
     },
     "mem": {
-      "d_func": 6,
+      "d_func": 10,
       "d_skew": 0
     },
     "vxm": {
-      "d_func": 12,
+      "d_func": 20,
       "d_skew": 0
     },
     "mxm_lw": {
-      "d_func": 8,
+      "d_func": 14,
       "d_skew": 0
     },
     "mxm_iw": {
-      "d_func": 8,
+      "d_func": 14,
       "d_skew": 0
     },
     "mxm_abc": {
-      "d_func": 48,
+      "d_func": 24,
       "d_skew": 0,
       "occupancy_f16": 1
     },
     "mxm_acc": {
-      "d_func": 48,
+      "d_func": 46,
       "d_skew": 0
     },
     "sxm": {
-      "d_func": 10,
+      "d_func": 16,
       "d_skew": 0
     },
     "sxm_cross": {
-      "d_func": 10,
+      "d_func": 12,
       "d_skew": 0
     },
     "c2c": {
-      "d_func": 1,
+      "d_func": 2,
       "d_skew": 0,
       "rtdeskew_floor": 1
     },
-    "sxm_map_ready": 10,
+    "sxm_map_ready": 12,
     "overrides": [
       {
         "entry": "Exp",
-        "d_func": 48,
+        "d_func": 60,
         "d_skew": 0
       },
       {
         "entry": "Log",
-        "d_func": 48,
+        "d_func": 60,
         "d_skew": 0
       },
       {
         "entry": "Permute",
-        "d_func": 10,
+        "d_func": 12,
         "d_skew": 0
       },
       {
         "entry": "RSqrt",
-        "d_func": 48,
+        "d_func": 60,
         "d_skew": 0
       },
       {
         "entry": "TanH",
-        "d_func": 48,
+        "d_func": 60,
         "d_skew": 0
       },
       {
         "entry": "Transpose",
-        "d_func": 10,
+        "d_func": 16,
         "d_skew": 0
       }
     ]
@@ -123,7 +123,7 @@
     "rx_depth": 16
   },
   "icu": {
-    "fetch_latency": 4,
+    "fetch_latency": 16,
     "fetch_bytes_per_cycle": 16,
     "iq_depth": 512,
     "fetch_staging_depth": 8
