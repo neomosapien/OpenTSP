@@ -422,9 +422,15 @@ def ddr_image(p, constant_words):
     return image
 
 
-def build(checkpoint, out):
+def load(checkpoint):
+    """The tensors of a TinyStories-8M checkpoint."""
     import torch
-    p = {k: v.numpy() for k, v in torch.load(os.path.join(checkpoint, "pytorch_model.bin"), map_location="cpu", weights_only=True).items()}
+    tensors = torch.load(os.path.join(checkpoint, "pytorch_model.bin"), map_location="cpu", weights_only=True)
+    return {k: v.numpy() for k, v in tensors.items() if v.is_floating_point()}
+
+
+def build(p, out):
+    """Write ddr.bin and program.json for the checkpoint tensors p; returns the records of the stages."""
     distinct, prompt, generate = stages()
     first, words = boot(distinct)
     os.makedirs(out, exist_ok=True)
@@ -437,10 +443,14 @@ def build(checkpoint, out):
                             "vxm_ops": st.vector_ops, "products": getattr(st, "products", 0), "last": st.end}
     with open(os.path.join(out, "program.json"), "w") as f:
         json.dump({"stages": records, "boot": ["boot", 0], "prompt": prompt, "generate": generate, "positions": POSITIONS}, f)
-    for name, r in records.items():
-        print(f"{name:10} {r['last']:7} cycles, {sum(m['vectors'] for m in r['in']):7} in, {sum(m['vectors'] for m in r['out']):4} out, "
+    return records
+
+
+def main(checkpoint, out):
+    for name, r in build(load(checkpoint), out).items():
+        print(f"{name:14} {r['last']:7} cycles, {sum(m['vectors'] for m in r['in']):7} in, {sum(m['vectors'] for m in r['out']):4} out, "
               f"{r['vxm_ops']:5} vector operations, longest queue {max(map(len, r['images'].values())):3} units")
 
 
 if __name__ == "__main__":
-    build(*sys.argv[1:])
+    main(*sys.argv[1:])

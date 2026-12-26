@@ -20,6 +20,15 @@ test: check-docs check-freeze lint perf-model
     {{just_executable()}} --justfile {{justfile()}} iss-replay-test
     cargo test --release -p tsp-iss --features phases --test phase_report
 
+# The FPGA prototype's TinyStories program on the simulated tang138k chip, with random weights: bit-exact against the NumPy
+# model, with fault controls (docs/fpga-prototype.md).
+fpga-program:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source "${OPENTSP_TOOLCHAIN:-$HOME/.local/opt/opentsp-toolchain}/env.sh"
+    cargo build --release -q -p tang-sim
+    python3 opentsp-fpga/tests/test_program.py
+
 # The code-quality gate: rustfmt, clippy (warnings denied), pyflakes, shell syntax (tools/lint.sh).
 lint:
     bash tools/lint.sh

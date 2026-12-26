@@ -10,10 +10,11 @@ The target is a Sipeed Tang Mega 138K Pro Dock (`GW5AST-LV138FPG676AC1/I0`) runn
 - **DDR3 is outside the chip boundary.** It holds the weights and the KV cache. A board-level DMA engine moves them through the host interface that OpenTSP already defines: `PciReceive` in, `PciSend` out. No `Read` or `Write` ever reaches DDR.
 - **The microarchitecture follows the die.** The datapath is eight identical four-lane tiles, each as wide as the 12 block RAMs it needs per band. DDR logic sits on the left, where the DDR3 pins are (section 3).
 - **Latencies come from the floorplan.** Every `d_func` in the profile is a count of pipeline stages in that layout (section 6.4).
-- **Expected speed (E):** about 54 tokens/s generating and 130 tokens/s on the prompt at 100 MHz.
+- **The whole program runs on the ISS (M).** It generates TinyStories text with no diagnostics and matches an independent NumPy model bit for bit (section 8.1).
+- **Expected speed (E):** about 54 tokens/s generating and 128 tokens/s on the prompt at 100 MHz, counted on the real schedule.
 - **Expected size (E):** about 64% of LUTs, 83% of block RAM and 24% of DSPs. About half of the LUT figure is measured by synthesis.
 
-The weight path was run on the ISS with this profile and gave bit-exact results (section 7). Section 12 lists the decisions that need review.
+Section 12 lists the decisions that need review.
 
 ## 2. Board and workload
 
@@ -136,7 +137,7 @@ The host interface in [microarchitecture §14](../opentsp-arch-spec/docs/microar
 |---|---|
 | Weights in flight, a few vectors per slice | All weights |
 | Activations, attention scores, softmax and MLP temporaries | KV cache |
-| Constants | Program text too large for the IQs |
+| Constants and fetched program text | Queue images of the stages |
 
 **DDR timing variation stops at the ingress FIFO.** Three rules keep the program deterministic:
 
@@ -157,7 +158,7 @@ The profile loads in `tsp-iss info` and passes `schema_invariants.py --check` (M
 | `planes_per_hemisphere` | 2 | f16 requires a plane pair. |
 | `host.cycles_per_vector` | 1 | One vector per cycle from the DMA engine. |
 | `host.ingress_depth` | 256 | The schema maximum; absorbs DDR jitter and streamed text. |
-| `iq_depth` | 512 bytes | Long instruction sequences stream in through `Ifetch`. |
+| `iq_depth` | 512 bytes | The longest stage queue uses 126 of 128 units; the matrix loop fetches repeating text from SRAM. |
 | Timing rows | section 6.4 | Pipeline stages of the floorplan |
 | all `d_skew` | 0 | Removes the execute-delay ring. |
 
@@ -219,7 +220,7 @@ Each timing row is the number of register stages between a stream read and the s
 | MXM | One 32-lane dot-product engine shared by all planes, on the 32 hard 12×12 multipliers nearest the center. Products are summed exactly and rounded once to f32, as specified. | 1 row/clock |
 | MXM accumulate | One pipelined f32/i32 adder | 1 row/clock |
 | VXM | One physical lane per tile, shared by all 16 ALU queues; all types and operations of the base ISA | 4 clocks per vector operation |
-| Exp, TanH, Log, RSqrt | One shared pipelined unit with extended internal precision, because the spec requires correct rounding | about 1 lane/clock |
+| Exp, TanH, RSqrt (Log for the ISA) | One shared pipelined unit with extended internal precision, because the spec requires correct rounding | about 1 lane/clock |
 | SXM | Byte bus with a 32-to-1 select per lane, plus a 16×16 transposer per superlane | 1 stream/clock |
 
 ### 6.7 DMA engine and sequencer
@@ -230,57 +231,81 @@ These are board logic, outside the OpenTSP chip.
 - The sequencer loads IQ images, issues restart and start, runs the stage list for each token, and reports tokens over UART.
 - The embedding row is fetched by giving the DMA engine the token number as a row index. This address calculation happens on the FPGA, not on the host CPU.
 
-## 7. The inner loop, checked on the ISS
+## 7. The matrix loop
 
-Every matrix–vector product uses the same path:
+Every matrix–vector product uses the same loop:
 
 1. `PciReceive` takes one weight vector per cycle from the ingress FIFO.
 2. Sixteen SRAM slices each write one vector in turn.
 3. Every 16 cycles, the 16 slices read together and `IWS` loads eight f16 rows.
 4. After four loads, `ABC` multiplies the 32×32 block by a piece of the activation vector, which comes from two other SRAM slices.
-5. `ACC` adds the eight blocks of a row group.
+5. `ACC` adds the blocks of a row group and writes 32 results.
 
-`Repeat` cannot space operations 64 cycles apart, so the `ABC` and `ACC` queues receive their text through `Ifetch`, delivered by the same DMA stream. It costs about 1% extra traffic.
+**Two products per block.** Attention needs each cached block twice, once per head. The next install starts two cycles after a block is ready, so the two `ABC`s are adjacent. The engine needs 32 clocks per product, so the second `ACC` comes 32 cycles after the first.
 
-I ran this whole path on the ISS with the profile above (M). The clocks column counts port use on the actual schedule:
+**Program text.** `Repeat` cannot space operations 64 cycles apart, so the `ABC` and `ACC` queues fetch their text with `Ifetch` from one SRAM slice, in chunks that repeat. No program text comes from DDR while weights stream. The LM head, 804,352 vectors, is a single stage.
 
-| Test | Result | Clocks per cycle |
-|---|---|---:|
-| 64 × 256 product | No diagnostics, 64 / 64 outputs bit-exact against NumPy | 1.03 |
-| 1,024 × 256 product with streamed text | No diagnostics, 1,024 / 1,024 bit-exact, 1.009 cycles per weight vector | 1.04 |
-| Control: DMA starts 700 cycles late | Rejected with `OTS-E-TIM-001` and `OTS-E-RES-002`, 0 / 1,024 correct | |
+The core needs 1.04 clocks per architectural cycle in the LM head (M, from the schedule). It could take about 0.96 weight vectors per clock, more than the 0.75 that DDR3 is expected to sustain. DDR3 stays the limit.
 
-The core can therefore take about 0.95 weight vectors per clock, above the 0.75 that DDR3 is expected to sustain. DDR3 stays the limit.
+## 8. The program
 
-The largest initial queue image was 105 of 128 units. One stage covers 32 row groups, so the LM head takes 50 stages.
+A **stage** is one set of queue images plus its DMA transfers. Between stages the sequencer performs a platform *restart*, which keeps SRAM ([platform.md §1.1](../opentsp-arch-spec/docs/platform.md)). There are 18 distinct stages. The eight layers share them, because the DMA engine adds the layer, position and token offsets to the addresses.
 
-## 8. Running the model
-
-A **stage** is one set of initial queue images plus its DMA descriptors. Between stages the sequencer performs a platform *restart*, which keeps SRAM ([platform.md §1.1](../opentsp-arch-spec/docs/platform.md)). Every stage is an ordinary OpenTSP program that also runs on the ISS.
-
-| Step | Method |
+| Stage | Method |
 |---|---|
-| Embedding and position | Two rows streamed in by DMA, added on the VXM |
-| LayerNorm | f32 on the VXM; division by square root uses `RSqrt` |
-| Q, K, V, output, MLP, LM head | The section 7 loop |
-| Attention scores | Cached K streams in as the matrix. Two heads share a block, so each block gets two `ABC`s with the other head masked to zero. |
-| Softmax | Mask future positions, subtract the head's maximum, `Exp`, then multiply by `RSqrt(sum)²` |
-| Attention output | V is cached transposed, so it also streams in as a matrix |
-| KV update | New K row: 16 vectors out. New V column: the SXM transposer broadcasts each value and masked DMA writes store one byte lane, 512 vectors per layer. |
-| GELU | tanh form, matching the model's `gelu_new` |
-| Greedy choice | A running maximum and its index are kept per lane during the LM head and reduced at the end. Ties keep the lowest index. |
+| `embed` | Token and position rows added on the VXM; the attention mask compares 256 positions with the current one |
+| `norm_0`, `norm_1`, `norm_2` | Residual addition and LayerNorm in f32; division by the square root uses `RSqrt` |
+| `queries`, `out`, `expand`, `contract`, `head` | The matrix loop |
+| `cache` | New K row: 16 vectors to DDR. New V column: `Distribute` copies each value to all lanes, and masked DMA writes store one byte lane, 512 vectors per layer |
+| `scores` | Cached K as the matrix, two heads per block |
+| `exponentials`, `softmax` | Mask, subtract each head's maximum, `Exp`, multiply by `RSqrt(sum)²` |
+| `attention`, `join` | Cached V, stored transposed, as the matrix; one accumulator per head |
+| `gelu` | The tanh form, matching the model's `gelu_new` |
+| `pick` | During `head`, each lane keeps its best logit and row group. This stage reduces them to one token; ties keep the lowest number |
 
-The largest working set is attention, at about 1,600 vectors of the 6,144 available (E). Placement within slice ports still has to be proven by the program generator.
+### 8.1 Results on the ISS (M)
 
-### Expected speed (E)
+- **Clean run:** no diagnostic and no lint in any stage.
+- **Arithmetic:** the NumPy model picks the same 286 tokens. In a separate run, 574 intermediate arrays over seven tokens, 261,632 values, equal an independent NumPy model bit for bit.
+- **Controls:** a DMA stream that starts late is rejected with `OTS-E-TIM-001`, a dropped cache write changes the text, and one flipped SRAM bit is found.
+- **Complete stories:** "Once upon a time" and "One day, a big dragon" each ran to the end-of-text token, 286 generated tokens in 31,738 stages.
+- **Against the float32 model:** 284 of the 286 tokens are the choice of the PyTorch model given the same prefix. The other two are near ties, with logits less than 0.01 apart, and follow from the f16 weights.
 
-| Per token at 100 MHz | Generate | Prompt |
+### 8.2 Clocks and speed
+
+Clocks per stage, counted on the generated schedule from stream register ports and VXM lanes, at 75% of DDR peak and 100 MHz (E):
+
+| Per generated token | Clocks | Share |
 |---|---:|---:|
-| Streaming at 75% of DDR peak | 1.71 M clocks | 0.62 M |
-| VXM work not overlapped with streaming | 0.09 M | 0.09 M |
-| Stage loading, FIFO priming and draining | 0.06 M | 0.04 M |
-| **Total** | **1.86 M = 18.6 ms** | **0.75 M = 7.5 ms** |
-| **Tokens per second** | **about 54** | **about 130** |
+| `head` | 1,073 K | 58% |
+| `expand`, `contract` | 357 K | 19% |
+| `queries`, `out` | 182 K | 10% |
+| `scores`, `attention` | 95 K | 5% |
+| `exponentials`, `softmax` | 74 K | 4% |
+| Everything else | 73 K | 4% |
+| **Total** | **1,854 K = 18.5 ms** | |
+
+| | Generate | Prompt |
+|---|---:|---:|
+| **Tokens per second** | **54** | **128** |
+
+The count includes queue loading and FIFO filling. It assumes a DDR efficiency and a clock rate that only the board can confirm.
+
+### 8.3 Reproducing it
+
+```bash
+cargo build --release -p tang-sim
+```
+
+```bash
+python3 opentsp-fpga/program/tinystories.py CHECKPOINT_DIR PACKAGE_DIR
+```
+
+```bash
+target/release/tang-sim opentsp-fpga/config/tang138k.json PACKAGE_DIR 8 7454 2402 257 640
+```
+
+`CHECKPOINT_DIR` holds `pytorch_model.bin` of `roneneldan/TinyStories-8M`. The numbers after `PACKAGE_DIR` are the token count and the prompt, here "Once upon a time". `opentsp-fpga/program/clocks.py` prints the clock table, and `just fpga-program` runs the regression test with random weights.
 
 ## 9. Will it fit?
 
@@ -344,7 +369,7 @@ Each checker also gets an adverse control: an injected fault it must catch.
 
 ## 13. Milestones
 
-1. **Program on the ISS.** Generate all stages with the DMA model and produce full TinyStories text with no diagnostics. This settles the instruction mix and SRAM placement before RTL.
+1. **Program on the ISS: done.** Section 8.1 has the results.
 2. **Arithmetic units,** each checked against `tsp-numerics`.
 3. **Core RTL,** with traces matching the ISS on directed and random programs.
 4. **Whole model in simulation,** with the DDR model, DMA engine, sequencer and host tool.
