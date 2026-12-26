@@ -40,7 +40,8 @@ module mem_queues (
 
     // -- per path
     logic [NP-1:0] active, waiting, side, first, due;                        // side: which descriptor runs
-    logic [NP-1:0][T-1:0] at, w_at;                                          // cycle of the next reference; of the waiting loop's first
+    logic [NP-1:0][T-1:0] at;                                                // cycle of the next reference
+    logic [T-1:0] w_at[16];                                                  // of the waiting loop's first
     logic [NP-1:0][3:0] last, zero, near;                                    // per level: at its last iteration; index 0; D below 4
     logic [NP-1:0][3:0] one, w_one, w_near;                                  // one: the level has a single iteration
 
@@ -49,6 +50,7 @@ module mem_queues (
     logic [NQ-1:0] blocked, blocked_path;
     logic [NQ-1:0] want;
     logic [T-1:0] c_last[8], c_nops[8];                                      // per queue: cycle of the last dispatch, NOPs since
+    logic [NQ-1:0] fresh;                                                    // neither is set yet
     logic busy;                                                              // the reader is on queue q
     logic [T-1:0] t_last, nops;
     logic have_high;
@@ -162,6 +164,14 @@ module mem_queues (
     assign lv_ra = {p0, side[p0], k0};
     assign rest = due & ~(NP'(issue) << p0);
     assign idle_waiting = ~active & waiting;
+    // one waiting loop at a time becomes active
+    logic [3:0] pa;
+    logic activate;
+    assign activate = |idle_waiting & !v1;
+    always_comb begin
+        pa = '0;
+        for (int p = NP - 1; p >= 0; p--) if (idle_waiting[p]) pa = 4'(p);
+    end
     // after this reference the path's next one is not known yet, and may be close
     assign wait_level = issue & (last[p0] == 4'b1111 ? waiting[p0] : near[p0][k0]);
     logic hold;                                                              // the same, one clock later
@@ -177,8 +187,9 @@ module mem_queues (
         if (start) begin
             busy <= 1'b1;
             q <= pick;
-            t_last <= c_last[pick];
-            nops <= c_nops[pick];
+            t_last <= fresh[pick] ? '1 : c_last[pick];                       // the cycle before the first
+            nops <= fresh[pick] ? '0 : c_nops[pick];
+            fresh[pick] <= 1'b0;
             have_high <= 1'b0;
             building <= 1'b0;
         end
@@ -246,24 +257,22 @@ module mem_queues (
         if (!whole & take & !is_high & !is_nop) error <= 1'b1;
 
         // -- the running loops
-        for (int p = 0; p < NP; p++)
-            if (!active[p] & waiting[p]) begin
-                active[p] <= 1'b1;
-                waiting[p] <= 1'b0;
-                side[p] <= !side[p];
-                first[p] <= 1'b1;
-                at[p] <= w_at[p];
-                last[p] <= w_one[p];
-                zero[p] <= 4'b1111;
-                near[p] <= w_near[p];
-                one[p] <= w_one[p];
-            end
+        if (activate) begin
+            active[pa] <= 1'b1;
+            waiting[pa] <= 1'b0;
+            side[pa] <= !side[pa];
+            first[pa] <= 1'b1;
+            last[pa] <= w_one[pa];
+            zero[pa] <= 4'b1111;
+            near[pa] <= w_near[pa];
+            one[pa] <= w_one[pa];
+        end
+        if (activate | v1) at[v1 ? p1 : pa] <= v1 ? t1 + T'(lv[46:30]) : w_at[pa];
         if (issue) begin
             if (last[p0] == 4'b1111) active[p0] <= 1'b0;
             first[p0] <= 1'b0;
         end
         if (v1) begin
-            at[p1] <= t1 + T'(lv[46:30]);
             for (int i = 0; i < 4; i++) begin
                 if (i < int'(k1)) begin
                     last[p1][i] <= one1[i];
@@ -282,10 +291,7 @@ module mem_queues (
             active <= '0;
             waiting <= '0;
             error <= 1'b0;
-            for (int i = 0; i < NQ; i++) begin
-                c_last[i] <= '1;                                             // the cycle before the first
-                c_nops[i] <= '0;
-            end
+            fresh <= '1;
         end
         if (reset) side <= '0;
     end

@@ -43,7 +43,9 @@ module unit_queues #(
 
     // -- per queue
     logic [NQ-1:0] active, waiting, side, burst, due;                        // burst: the run issues every cycle
-    logic [NQ-1:0][T-1:0] at, w_at;                                          // cycle of the next issue; of the waiting run's first
+    logic [NQ-1:0][T-1:0] at;                                                // cycle of the next issue
+    logic [T-1:0] w_at[1 << QB];                                             // of the waiting run's first
+    logic [NQ-1:0] first;                                                    // the run has not issued yet
     logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4
     logic [NQ-1:0] fetch, w_fetch;                                           // the run is an Ifetch
     logic [NQ-1:0] fetching;                                                 // text is on its way
@@ -54,6 +56,7 @@ module unit_queues #(
     logic [NQ-1:0] blocked;
     logic [NQ-1:0] want;
     logic [4*T-1:0] context_[1 << QB];                                       // last dispatch, NOPs, free from, last issue
+    logic [NQ-1:0] fresh;                                                    // no context yet
     logic busy;
     logic [T-1:0] t_last, nops, t_free, t_issue;
     typedef enum logic [2:0] {READ, LOW, DISPATCH, EMIT, REPEAT1, REPEAT2, REPEAT3} state_t;
@@ -97,7 +100,8 @@ module unit_queues #(
 
     // -- the runs: {queue, side}
     logic [63:0] words[2 << QB];
-    logic [16:0] counts[2 << QB];                                            // issues left, gap
+    logic [16:0] counts[2 << QB];                                            // issues, gap
+    logic [16:0] running_counts[1 << QB];                                    // the same after the first issue: issues left
     logic [16:0] count1;
 
     // -- local time
@@ -105,6 +109,7 @@ module unit_queues #(
     logic running, any_due, issue, advance, unknown, filler, finished, closing, hold, wait_next, late;
     logic [QB-1:0] q0, q1;
     logic [3:0] since;
+    logic v1;
     logic [NQ-1:0] rest, limit, idle, text_left;
     always_comb begin
         q0 = '0;
@@ -116,6 +121,16 @@ module unit_queues #(
             end
     end
     assign issue = any_due & out_ready;
+    // one waiting run at a time becomes active
+    logic [NQ-1:0] idle_waiting;
+    logic [QB-1:0] qa;
+    logic activate;
+    assign idle_waiting = ~active & waiting;
+    assign activate = |idle_waiting & !v1;
+    always_comb begin
+        qa = '0;
+        for (int i = NQ - 1; i >= 0; i--) if (idle_waiting[i]) qa = QB'(i);
+    end
     assign rest = due & ~(NQ'(issue) << q0);
     // after this instruction the queue's next one is not known yet: it is in the text, or it may be close
     assign wait_next = issue & (single[q0] ? waiting[q0] | text_left[q0] : near[q0] & !burst[q0]);
@@ -125,16 +140,15 @@ module unit_queues #(
         assign limit[i] = idle[i] & fetching[i] & patience[i] == 0;          // the next cycle may need text that is still missing
     end
     assign late = |limit;
-    assign unknown = |(~active & waiting) | |(idle & text_left) | wait_next | hold;
+    assign unknown = |idle_waiting | |(idle & text_left) | wait_next | hold;
     assign finished = !unknown & !busy & active == 0 & fetching == 0 & !v1;
     assign advance = running & rest == 0 & !unknown & !late & out_ready;
     // a wait is announced when it gets long, and before a stop: what this generator waits for may need the machine to go on
     assign filler = running & (since == 15 | (late & since != 0)) & !any_due & out_ready;
     assign closing = running & finished & !any_due & out_ready & !filler;
-    logic v1;
     logic [T-1:0] t1;
     logic [16:0] run0;
-    assign run0 = counts[{q0, side[q0]}];
+    assign run0 = first[q0] ? counts[{q0, side[q0]}] : running_counts[q0];
 
     logic [T-1:0] c_new;
     assign c_new = t_last + 1'b1 + nops;
@@ -142,7 +156,8 @@ module unit_queues #(
         if (start) begin
             busy <= 1'b1;
             q <= pick;
-            {t_last, nops, t_free, t_issue} <= context_[pick];
+            {t_last, nops, t_free, t_issue} <= fresh[pick] ? {{T{1'b1}}, {T{1'b0}}, {T{1'b0}}, {T{1'b1}}} : context_[pick];
+            fresh[pick] <= 1'b0;
             state <= READ;
         end
         case (state)
@@ -213,26 +228,26 @@ module unit_queues #(
         end
 
         // -- the active runs
-        for (int i = 0; i < NQ; i++)
-            if (!active[i] & waiting[i]) begin
-                active[i] <= 1'b1;
-                waiting[i] <= 1'b0;
-                side[i] <= !side[i];
-                at[i] <= w_at[i];
-                single[i] <= w_single[i];
-                near[i] <= w_near[i];
-                fetch[i] <= w_fetch[i];
-                burst[i] <= 1'b0;
-            end
+        if (activate) begin
+            active[qa] <= 1'b1;
+            waiting[qa] <= 1'b0;
+            side[qa] <= !side[qa];
+            first[qa] <= 1'b1;
+            single[qa] <= w_single[qa];
+            near[qa] <= w_near[qa];
+            fetch[qa] <= w_fetch[qa];
+            burst[qa] <= 1'b0;
+        end
+        if (activate | v1) at[v1 ? q1 : qa] <= v1 ? t1 + T'(count1[4:0]) : w_at[qa];
         if (issue) begin
             if (single[q0]) active[q0] <= 1'b0;
             else begin
-                counts[{q0, side[q0]}] <= {run0[16:5] - 12'd1, run0[4:0]};
+                first[q0] <= 1'b0;
+                running_counts[q0] <= {run0[16:5] - 12'd1, run0[4:0]};
                 single[q0] <= run0[16:5] == 2;
                 burst[q0] <= run0[4:0] == 1;
             end
         end
-        if (v1) at[q1] <= t1 + T'(count1[4:0]);
         for (int i = 0; i < NQ; i++) if (advance & patience[i] != 0) patience[i] <= patience[i] - 5'd1;
         if (issue & fetch[q0]) begin
             fetching[q0] <= 1'b1;
@@ -250,7 +265,7 @@ module unit_queues #(
             waiting <= '0;
             fetching <= '0;
             error <= 1'b0;
-            for (int i = 0; i < 1 << QB; i++) context_[i] <= {{T{1'b1}}, {T{1'b0}}, {T{1'b0}}, {T{1'b1}}};
+            fresh <= '1;
         end
         if (reset) side <= '0;
     end
