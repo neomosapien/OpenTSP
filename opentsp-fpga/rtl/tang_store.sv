@@ -70,9 +70,10 @@ module tang_store (
         logic [10:0] at6;                                                    // {pair of slices, slice of the pair, word}
         delay #(.W(3), .N(4)) u_put (.clk, .d({put[g] & !reset, put_bank[g]}), .q({put4, bank4}));
         delay #(.W(11), .N(6)) u_at (.clk, .d({at_slice[g], at_word[g]}), .q(at6));
-        logic [255:0] d5, d6;
+        logic [255:0] d4, d5, d6, s8;
+        mux4 #(.W(256)) u_plane (.x(q), .s(bank4), .y(d4));
         always_ff @(posedge clk) begin
-            d5 <= q[bank4];
+            d5 <= d4;
             d6 <= d5;
         end
         delay #(.W(1), .N(2)) u_put6 (.clk, .d(put4), .q(put6));
@@ -88,8 +89,9 @@ module tang_store (
         logic [1:0] pair8;
         logic [255:0] s9;
         delay #(.W(2), .N(2)) u_pair (.clk, .d(at6[10:9]), .q(pair8));
+        mux4 #(.W(256)) u_slice (.x({pairs[g][2], pairs[g]}), .s(pair8), .y(s8));
         always_ff @(posedge clk) begin
-            s9 <= pair8 == 0 ? pairs[g][0] : pair8 == 1 ? pairs[g][1] : pairs[g][2];
+            s9 <= s8;
             slice[g] <= s9;
         end
     end

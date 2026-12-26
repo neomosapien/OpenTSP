@@ -78,21 +78,31 @@ module tang_vxm (
     // -- lane select, then rotation of the banks into byte planes
     logic [7:0][3:0][7:0] sa, sb, sm;                                        // by bank
     logic [7:0][31:0] ra, rb, rm, a, a1, b;
-    function automatic logic [31:0] planes(input logic [3:0][7:0] v, input logic [1:0] rot, input logic [3:0] u);
-        for (int k = 0; k < 4; k++) planes[8*k+:8] = u[k] ? v[rot + 2'(k)] : 8'd0;
+    function automatic logic [31:0] planes(input logic [31:0] v, input logic [3:0] u);
+        for (int k = 0; k < 4; k++) planes[8*k+:8] = u[k] ? v[8*k+:8] : 8'd0;
     endfunction
+    logic [7:0][3:0][7:0] na, nb, nm;                                        // selected
+    logic [7:0][31:0] ta, tb, tm;                                            // turned
+    for (genvar p = 0; p < 8; p++) begin : g_operand
+        for (genvar k = 0; k < 4; k++) begin : g_plane
+            mux4 u_na (.x({fa[k][192+8*p+:8], fa[k][128+8*p+:8], fa[k][64+8*p+:8], fa[k][8*p+:8]}), .s(beat), .y(na[p][k]));
+            mux4 u_nb (.x({fb[k][192+8*p+:8], fb[k][128+8*p+:8], fb[k][64+8*p+:8], fb[k][8*p+:8]}), .s(beat_b), .y(nb[p][k]));
+            mux4 u_nm (.x({fm[k][192+8*p+:8], fm[k][128+8*p+:8], fm[k][64+8*p+:8], fm[k][8*p+:8]}), .s(beat_m), .y(nm[p][k]));
+            mux4 u_ta (.x(sa[p]), .s(op[6][5:4] + 2'(k)), .y(ta[p][8*k+:8]));
+            mux4 u_tb (.x(sb[p]), .s(op[7][3:2] + 2'(k)), .y(tb[p][8*k+:8]));
+            mux4 u_tm (.x(sm[p]), .s(op[8][1:0] + 2'(k)), .y(tm[p][8*k+:8]));
+        end
+    end
     logic [31:0] tx, fold_a;
     logic fold_in;
     always_ff @(posedge clk) begin
         for (int p = 0; p < 8; p++) begin
-            for (int k = 0; k < 4; k++) begin
-                sa[p][k] <= fa[k][{beat, 3'(p), 3'b0}+:8];
-                sb[p][k] <= fb[k][{beat_b, 3'(p), 3'b0}+:8];
-                sm[p][k] <= fm[k][{beat_m, 3'(p), 3'b0}+:8];
-            end
-            ra[p] <= planes(sa[p], op[6][5:4], used(op[6][15:12]));
-            rb[p] <= planes(sb[p], op[7][3:2], used(op[7][15:12]));
-            rm[p] <= planes(sm[p], op[8][1:0], used(op[8][15:12]));
+            sa[p] <= na[p];
+            sb[p] <= nb[p];
+            sm[p] <= nm[p];
+            ra[p] <= planes(ta[p], used(op[6][15:12]));
+            rb[p] <= planes(tb[p], used(op[7][15:12]));
+            rm[p] <= planes(tm[p], used(op[8][15:12]));
             a1[p] <= ra[p];
             a[p]  <= a1[p];
             b[p]  <= rb[p];
@@ -112,10 +122,16 @@ module tang_vxm (
     logic v18;
     logic [1:0] b18, rot18;
     delay #(.W(5), .N(13)) u_beat (.clk, .d({run & !serial_op, e[4:3], op[5][7:6]}), .q({v18, b18, rot18}));
+    logic [7:0][3:0][7:0] rt;                                                // the results, turned to the banks
+    for (genvar p = 0; p < 8; p++) begin : g_result
+        for (genvar k = 0; k < 4; k++) begin : g_plane
+            mux4 u_rt (.x(r[p]), .s(2'(k) - rot18), .y(rt[p][k]));
+        end
+    end
     always_ff @(posedge clk)
         if (v18)
             for (int p = 0; p < 8; p++)
-                for (int k = 0; k < 4; k++) lanes[k][{b18, 3'(p), 3'b0}+:8] <= r[p][{2'(k) - rot18, 3'b0}+:8];
+                for (int k = 0; k < 4; k++) lanes[k][{b18, 3'(p), 3'b0}+:8] <= rt[p][k];
 
     // -- the function unit
     logic f_in, f_valid;
@@ -175,8 +191,12 @@ module tang_vxm (
             s_rot = rot_d;
         end
     end
+    logic [3:0][7:0] s_turned;
+    for (genvar k = 0; k < 4; k++) begin : g_serial
+        mux4 u_turn (.x(s_value), .s(2'(k) - s_rot), .y(s_turned[k]));
+    end
     always_ff @(posedge clk)
         for (int l = 0; l < 32; l++)
             if (clear | (s_valid & s_lane == 5'(l)))
-                for (int k = 0; k < 4; k++) serial[k][8*l+:8] <= clear ? 8'd0 : s_value[{2'(k) - s_rot, 3'b0}+:8];
+                for (int k = 0; k < 4; k++) serial[k][8*l+:8] <= clear ? 8'd0 : s_turned[k];
 endmodule

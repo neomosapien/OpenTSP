@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Arithmetic on the Arora V's DSP blocks and carry chains. With GOWIN_DSP the primitives are instantiated, so that every tool uses
+// Arithmetic on the Arora V's DSP blocks and carry chains. With GOWIN the primitives are instantiated, so that every tool uses
 // them; without it the same function is plain Verilog.
 
 // Signed 27 x 36, two clocks of latency.
@@ -10,7 +10,7 @@ module mul27x36 (
     input  logic signed [35:0] b,
     output logic signed [62:0] p
 );
-`ifdef GOWIN_DSP
+`ifdef GOWIN
     MULT27X36 #(.PREG_CLK("CLK0"), .OREG_CLK("CLK0")) u (.DOUT(p), .A(a), .B(b), .D(26'b0), .CLK({1'b0, clk}), .CE(2'b11), .RESET(2'b00),
                                                          .PSEL(1'b0), .PADDSUB(1'b0));
 `else
@@ -29,7 +29,7 @@ module mul11x11 (
     input  logic [10:0] b,
     output logic [21:0] p
 );
-`ifdef GOWIN_DSP
+`ifdef GOWIN
     logic [23:0] q;
     MULT12X12 #(.AREG_CLK("BYPASS"), .BREG_CLK("BYPASS"), .PREG_CLK("BYPASS"), .OREG_CLK("CLK0"), .OREG_CE("CE0"), .OREG_RESET("RESET0"),
                 .MULT_RESET_MODE("SYNC")) u (.DOUT(q), .A({1'b0, a}), .B({1'b0, b}), .CLK({1'b0, clk}), .CE(2'b11), .RESET(2'b00));
@@ -48,7 +48,7 @@ module add_sub #(
     input  logic         sub,
     output logic [W-1:0] y
 );
-`ifdef GOWIN_DSP
+`ifdef GOWIN
     logic [W:0] c;
     assign c[0] = sub;
     for (genvar i = 0; i < W; i++) begin : g_bit

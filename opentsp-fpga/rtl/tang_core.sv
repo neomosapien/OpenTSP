@@ -421,13 +421,14 @@ module tang_core (
                                              rd_group[10:9] + rd_group[4:3]}), .q({x_iw4, x_abc4, x_text4, x_send4, x_first4}));
     logic [1:0][255:0] pair;
     logic x_sxm4;
-    logic [255:0] first, to_switch;                                          // to_switch: held for the switch unit
+    logic [255:0] first, next, to_switch;                                          // to_switch: held for the switch unit
     delay #(.W(1), .N(4)) u_x_sxm (.clk, .d(pick_u & u_switch & x_go), .q(x_sxm4));
-    assign first = q[x_first4];
+    mux4 #(.W(256)) u_first (.x(q), .s(x_first4), .y(first));
+    mux4 #(.W(256)) u_next (.x(q), .s(x_first4 + 2'd1), .y(next));
     always_ff @(posedge clk) begin
         if (x_sxm4) to_switch <= first;
         pair[0] <= first;
-        pair[1] <= q[x_first4 + 2'd1];
+        pair[1] <= next;
         x_iw5 <= x_iw4 & !reset & !restart;
         x_abc5 <= x_abc4 & !reset & !restart;
         x_text5 <= x_text4 & !reset & !restart;
@@ -596,6 +597,8 @@ module tang_core (
         logic [2:0] from;
         logic [9:0] at;
         logic common10;
+        logic [255:0] data;
+        mux8 #(.W(256)) u_data (.x({serial[b], serial[b], lanes[b], common, slice}), .s(from), .y(data));
         always_comb begin
             c = '0;
             if (x_go & x_writes & ud_banks[b]) c = {1'b1, 1'b1, 3'd0, word(2'(b), ud)};
@@ -609,12 +612,7 @@ module tang_core (
             from <= c9[14] ? {c9[13], c9[13] ? 2'd0 : c9[11:10]} : turn_v[1] ? 3'd5 : 3'd6;
             wr[b] <= slot[b][0] & !reset;
             wr_word[b] <= common10 ? at : to_word[b];
-            case (from)
-                3'd0, 3'd1, 3'd2, 3'd3: wr_data[b] <= slice[from[1:0]];
-                3'd4: wr_data[b] <= common;
-                3'd5: wr_data[b] <= lanes[b];
-                default: wr_data[b] <= serial[b];
-            endcase
+            wr_data[b] <= data;
         end
     end
 endmodule
