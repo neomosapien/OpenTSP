@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: Apache-2.0
+// The queues of the six SRAM slices of one bank group (slice mod 4 = GROUP): their text becomes a stream of reads and writes in
+// time order, one per clock, ahead of the machine's own cycle counter.
+//
+// The decoder parses a reference and its loop records into a descriptor for the path (slice, read or write). Every path has one
+// running loop and one waiting descriptor. A loop level holds the distance D to the next reference when that level advances, which
+// is one cycle plus the countdowns of the level and of all inner ones.
+//
+// Supported: Read, Write, Countdown, Step, StreamStep, Iterations and NOP, one instruction per parcel. As everywhere in the
+// prototype, a program must dispatch at the cycles its text names: a reference that would wait for its path is not modelled.
+
+module mem_queues
+    import tang_pkg::*;
+#(
+    parameter logic [1:0] GROUP = 0
+) (
+    input  logic        clk,
+    input  logic        reset,
+    input  logic        restart,
+    input  logic        load_valid,
+    input  logic [2:0]  load_queue,
+    input  logic [31:0] load_unit,
+    output logic        load_ready,
+    // one entry per clock: kind, cycles since the entry before, and for a reference: write, slice, word, bank, stream register word
+    output logic        out_valid,
+    output logic [1:0]  out_kind,
+    output logic [3:0]  out_wait,
+    output logic [23:0] out_data,
+    input  logic        out_ready,
+    output logic        error
+);
+    localparam int NQ = 6, NP = 12;                                          // path = {slice, write}
+
+    // -- the text
+    logic open, u_valid, none_left, take;
+    logic [2:0] open_q, q;
+    logic [7:0] open_at;
+    logic [31:0] u;
+    logic [NQ-1:0][7:0] written;
+    iq_store #(.NQ(NQ)) u_iq (.clk, .restart, .load_valid, .load_queue, .load_unit, .load_ready, .text_valid(1'b0), .text_queue('0),
+                              .text_unit('0), .open, .queue(open_q), .at(open_at), .unit_valid(u_valid), .unit_data(u), .none_left,
+                              .take, .written);
+
+    // -- per path
+    logic [NP-1:0] active, waiting, side, first, due;                        // side: which descriptor runs
+    logic [NP-1:0][T-1:0] at, w_at;                                          // cycle of the next reference; of the waiting loop's first
+    logic [NP-1:0][3:0] last, zero, near;                                    // per level: at its last iteration; index 0; D below 4
+    logic [NP-1:0][3:0] one, w_one, w_near;                                  // one: the level has a single iteration
+
+    // -- the decoder
+    logic [NQ-1:0][7:0] rd;
+    logic [NQ-1:0] blocked, blocked_path;
+    logic [NQ-1:0] want;
+    logic [T-1:0] c_last[8], c_nops[8];                                      // per queue: cycle of the last dispatch, NOPs since
+    logic busy;                                                              // the reader is on queue q
+    logic [T-1:0] t_last, nops;
+    logic have_high;
+    logic [31:0] high;
+    logic building;                                                          // a descriptor is open
+    logic [3:0] b_path;
+    logic [1:0] level;
+    logic any_field;
+    logic [1:0] field;                                                       // the last field written in this level
+    logic [16:0] reach;
+    logic [8:0] step;
+    logic [4:0] sstep;
+    logic [15:0] iters;
+    logic [3:0] b_one, b_near;
+
+    for (genvar i = 0; i < NQ; i++) begin : g_want
+        assign want[i] = rd[i] != written[i] & !(blocked[i] & waiting[{3'(i), blocked_path[i]}]);
+    end
+
+    logic is_nop, is_high, is_ref, is_record, same_level;
+    logic [5:0] opcode;
+    logic [1:0] f;
+    logic [15:0] value;
+    assign opcode = high[27:22];
+    assign is_high = u[30:28] == 3'd1;
+    assign is_nop = u[30:16] == 0;
+    assign is_ref = opcode[5:1] == 0;
+    assign value = u[31:16];
+    always_comb begin
+        is_record = 1'b1;
+        case (opcode)
+            6'd5: f = 2'd0;
+            6'd6: f = 2'd1;
+            6'd11: f = 2'd2;
+            6'd7: f = 2'd3;
+            default: begin
+                f = 2'd0;
+                is_record = 1'b0;
+            end
+        endcase
+    end
+    assign same_level = !any_field | f > field;
+
+    // An instruction is complete when its second unit is offered: u is then the low half.
+    logic whole, level_we, close, leave, stuck;
+    logic [3:0] path;
+    assign path = {q, opcode[0]};
+    assign whole = busy & u_valid & have_high;
+    assign stuck = whole & is_ref & !building & waiting[path];
+    // a record that does not come next ends the descriptor
+    assign close = busy & building & ((none_left & !have_high) | (u_valid & !have_high & !(is_high & u[27:26] == 0 & u[25:22] >= 5)));
+    assign level_we = close | (whole & building & is_record & !same_level);
+    assign take = busy & u_valid & !stuck & !close;
+    assign leave = busy & !building & (stuck | none_left) & !(have_high & !stuck);
+
+    logic [15:0] at_least_one;
+    assign at_least_one = value == 0 ? 16'd1 : value;
+
+    logic [2:0] pick;
+    logic any_want;
+    always_comb begin
+        pick = '0;
+        any_want = 1'b0;
+        for (int i = NQ - 1; i >= 0; i--)
+            if (want[i]) begin
+                pick = 3'(i);
+                any_want = 1'b1;
+            end
+    end
+    logic start;
+    assign start = !busy & any_want;
+    assign open = start;
+    assign open_q = pick;
+    assign open_at = rd[pick];
+
+    // the memory of the loop levels, {path, side, level}: distance, iterations, stream step, step
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [46:0] levels[128];
+    logic [13:0] bases[32];                                                  // {path, side}: stream reference and word
+    logic [6:0] lv_ra;
+    logic [46:0] lv;
+    always_ff @(posedge clk) begin
+        if (level_we) levels[{b_path, !side[b_path], level}] <= {reach, iters, sstep, step};
+        lv <= levels[lv_ra];
+    end
+
+    // -- the next reference. Local time `now` moves on when nothing is due and nothing that might be due next is unknown.
+    logic [T-1:0] now, now1;
+    logic running;
+    logic [3:0] p0, p1;
+    logic [1:0] k0, k1;
+    logic issue, v1, wait_level;
+    logic [3:0] one1;
+    logic [T-1:0] t1;
+    logic [16:0] index1;
+    logic [15:0] index[64];
+    logic advance, unknown, filler, finished, closing;
+    logic [3:0] since;
+    logic [NP-1:0] rest, idle_waiting;
+    logic any_due;
+    always_comb begin
+        p0 = '0;
+        any_due = 1'b0;
+        for (int p = NP - 1; p >= 0; p--)
+            if (due[p]) begin
+                p0 = 4'(p);
+                any_due = 1'b1;
+            end
+        k0 = !last[p0][0] ? 2'd0 : !last[p0][1] ? 2'd1 : !last[p0][2] ? 2'd2 : 2'd3;
+    end
+    assign issue = any_due & out_ready;
+    assign lv_ra = {p0, side[p0], k0};
+    assign rest = due & ~(NP'(issue) << p0);
+    assign idle_waiting = ~active & waiting;
+    // after this reference the path's next one is not known yet, and may be close
+    assign wait_level = issue & (last[p0] == 4'b1111 ? waiting[p0] : near[p0][k0]);
+    logic hold;                                                              // the same, one clock later
+    assign unknown = |idle_waiting | wait_level | hold | busy | any_want;
+    assign finished = !unknown & active == 0 & !v1;
+    assign advance = running & rest == 0 & !unknown & out_ready;
+    assign filler = running & since == 15 & !any_due & out_ready;
+    assign closing = running & finished & !any_due & out_ready & !filler;
+
+    logic [T-1:0] t_new;
+    assign t_new = t_last + 1'b1 + nops;
+    always_ff @(posedge clk) begin
+        if (start) begin
+            busy <= 1'b1;
+            q <= pick;
+            t_last <= c_last[pick];
+            nops <= c_nops[pick];
+            have_high <= 1'b0;
+            building <= 1'b0;
+        end
+        if (take) rd[q] <= rd[q] + 8'd1;
+        if (take & !have_high) begin
+            high <= u;
+            have_high <= is_high;
+            if (is_nop) nops <= nops + T'(u[15:0]);
+        end
+        if (take & have_high) begin
+            have_high <= 1'b0;
+            nops <= '0;
+            t_last <= t_new;
+            if (is_ref) begin
+                building <= 1'b1;
+                b_path <= path;
+                w_at[path] <= t_new;
+                bases[{path, !side[path]}] <= {u[31:26], high[7:0]};
+                level <= '0;
+                any_field <= 1'b0;
+                reach <= 17'd1;
+                step <= '0;
+                sstep <= '0;
+                iters <= 16'd2;
+                b_one <= 4'b1111;                                            // levels that do not exist never advance
+                b_near <= '0;
+            end else if (is_record & building) begin
+                any_field <= 1'b1;
+                field <= f;
+                if (!same_level) begin
+                    level <= level + 1'b1;
+                    b_one[level] <= iters == 1;
+                    b_near[level] <= reach < 4;
+                    step <= '0;
+                    sstep <= '0;
+                    iters <= 16'd2;
+                end
+                case (f)
+                    2'd0: reach <= reach + 17'(at_least_one);
+                    2'd1: step <= value[8:0];
+                    2'd2: sstep <= value[4:0];
+                    default: iters <= at_least_one;
+                endcase
+            end
+        end
+        if (close) begin
+            building <= 1'b0;
+            waiting[b_path] <= 1'b1;
+            w_one[b_path] <= b_one;
+            w_near[b_path] <= b_near;
+            if (any_field) begin
+                w_one[b_path][level] <= iters == 1;
+                w_near[b_path][level] <= reach < 4;
+            end
+        end
+        if (leave) begin
+            busy <= 1'b0;
+            c_last[q] <= t_last;
+            c_nops[q] <= nops;
+            blocked[q] <= stuck;
+            blocked_path[q] <= path[0];
+            if (stuck) rd[q] <= rd[q] - 8'd1;                                // read the reference again later
+        end
+        if (whole & !is_ref & !(is_record & building)) error <= 1'b1;
+        if (!whole & take & !is_high & !is_nop) error <= 1'b1;
+
+        // -- the running loops
+        for (int p = 0; p < NP; p++)
+            if (!active[p] & waiting[p]) begin
+                active[p] <= 1'b1;
+                waiting[p] <= 1'b0;
+                side[p] <= !side[p];
+                first[p] <= 1'b1;
+                at[p] <= w_at[p];
+                last[p] <= w_one[p];
+                zero[p] <= 4'b1111;
+                near[p] <= w_near[p];
+                one[p] <= w_one[p];
+            end
+        if (issue) begin
+            if (last[p0] == 4'b1111) active[p0] <= 1'b0;
+            first[p0] <= 1'b0;
+        end
+        if (v1) begin
+            at[p1] <= t1 + T'(lv[46:30]);
+            for (int i = 0; i < 4; i++) begin
+                if (i < int'(k1)) begin
+                    last[p1][i] <= one1[i];
+                    zero[p1][i] <= 1'b1;
+                end
+            end
+            zero[p1][k1] <= 1'b0;
+            last[p1][k1] <= index1 + 16'd2 >= {1'b0, lv[29:14]};
+        end
+
+        if (reset | restart) begin
+            busy <= 1'b0;
+            building <= 1'b0;
+            rd <= '0;
+            blocked <= '0;
+            active <= '0;
+            waiting <= '0;
+            error <= 1'b0;
+            for (int i = 0; i < NQ; i++) begin
+                c_last[i] <= '1;                                             // the cycle before the first
+                c_nops[i] <= '0;
+            end
+        end
+        if (reset) side <= '0;
+    end
+    // the running loop's reference: from the descriptor for the first one, then moved by the steps
+    logic [13:0] current[16];
+    logic [5:0] ref0, ref1;
+    logic [7:0] word0, word1;
+    assign {ref0, word0} = first[p0] ? bases[{p0, side[p0]}] : current[p0];
+    logic [15:0] index_old;
+    assign index_old = index[{p1, k1}];
+    logic zero1;
+    assign index1 = zero1 ? '0 : {1'b0, index_old};
+    always_ff @(posedge clk) begin
+        v1 <= issue & last[p0] != 4'b1111 & !restart;
+        hold <= wait_level;
+        p1 <= p0;
+        k1 <= k0;
+        t1 <= now;
+        one1 <= one[p0];
+        zero1 <= zero[p0][k0];
+        ref1 <= ref0;
+        word1 <= word0;
+        if (v1) begin
+            index[{p1, k1}] <= index1[15:0] + 16'd1;
+            current[p1] <= {ref1[5], ref1[4:0] + lv[13:9], word1 + lv[7:0]};
+        end
+        if (advance) begin
+            now <= now1;
+            now1 <= now1 + 1'b1;
+        end
+        for (int p = 0; p < NP; p++) due[p] <= advance ? active[p] & at[p] == now1 & !(v1 & p1 == 4'(p)) : rest[p];
+        since <= (issue | filler ? 4'd0 : since) + 4'(advance);
+        if (reset | restart) begin
+            v1 <= 1'b0;
+            hold <= 1'b0;
+            now <= '1;
+            now1 <= '0;
+            due <= '0;
+            since <= '0;
+            running <= restart;
+        end
+        if (closing) running <= 1'b0;
+    end
+
+    // -- the entry: the gap of the slice's station gives the diagonal of the value
+    logic [5:0] diagonal;
+    logic [2:0] quad;
+    logic e_valid;
+    logic [1:0] e_kind;
+    logic [3:0] e_wait, e_path;
+    logic [5:0] e_ref, e_now;
+    logic [7:0] e_word;
+    logic east;
+    logic [1:0] ring;
+    assign quad = e_path[3:1];
+    assign east = quad >= 3;
+    assign ring = 2'(east ? quad - 3'd3 : quad);
+    // the row that flows toward the slice's own side counts down with the ring
+    assign diagonal = (east ^ !e_ref[5] ? 6'(GAP_MEM_UP) - 6'(ring) : 6'(GAP_MEM_DOWN) + 6'(ring)) - e_now
+                      - (e_path[0] ? 6'd0 : 6'(D_MEM));
+    logic [1:0] bank;
+    assign bank = e_ref[1:0] + diagonal[1:0];
+    always_ff @(posedge clk) begin
+        e_valid <= (issue | filler | closing) & !restart & !reset;
+        e_kind <= issue ? EVENT : filler ? WAIT : END;
+        e_wait <= since;
+        e_path <= p0;
+        e_ref <= ref0;
+        e_word <= word0;
+        e_now <= now[5:0];
+        out_valid <= e_valid & !restart & !reset;
+        out_kind <= e_kind;
+        out_wait <= e_wait;
+        out_data <= {e_path[0], quad, e_word, bank, e_ref, diagonal[5:2]};
+    end
+endmodule

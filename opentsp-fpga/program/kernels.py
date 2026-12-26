@@ -31,7 +31,7 @@ def vop(st, op, dst, *srcs, at=0):
             seen[s] = o.read(s, ROW_FROM[side(s.arr)], VXM[0], 0)
         names.append(seen[s])
     row = ROW_TO[side(dst.arr)]
-    out = o.value(row, len(dst.arr.slices), gap(VXM[0], row, "write"), delay(op), n)
+    out = o.value(row, len(dst.arr.slices), gap(VXM[0], row, "write"), delay(op), n, op=op)
     o.write(out, dst)
     o.unit(VXM, 0, lambda q: f"{op} {row}:{out.base}, " + ", ".join(f"{v.row}:{v.base}" for v in names), n)
     return st.place(o, at)
@@ -63,7 +63,7 @@ def _turn(o, v, k, cycle, n, outs):
     for dst, how in outs:
         dst = ref(dst)
         queue, op = (PRM, "permute") if how == "swap" else (SHF, "shift")
-        w = o.value("E", 1, gap(queue[0], "E", "write"), cycle + delay(op), n)
+        w = o.value("E", 1, gap(queue[0], "E", "write"), cycle + delay(op), n, op=op)
         text = (lambda q, v=v, w=w: f"permute W:{v.base}, {SWAP_MAP:#x}, E:{w.base}") if how == "swap" else (
             lambda q, v=v, w=w: f"shift W:{v.base}, up, 0x0, E:{w.base}")
         o.unit(queue, cycle, text, n)
@@ -78,7 +78,7 @@ def across(st, op, dtype, dst, src, tmp):
     n, d = len(r.index()), gap(PRM[0], "W", "read") - gap(DST[0], "W", "write") + delay("distribute")
     for k in range(len(r.arr.slices)):
         v = o.read(reduced.planes(k), "W", DST[k], k * n - d)
-        w = o.value("W", 1, gap(DST[k], "W", "write"), k * n - d + delay("distribute"), n)
+        w = o.value("W", 1, gap(DST[k], "W", "write"), k * n - d + delay("distribute"), n, op="distribute")
         w.last = gap(PRM[0], "W", "read")
         o.unit((DST[k],), k * n - d, lambda q, v=v, w=w: f"distribute W:{v.base}, 0x0, W:{w.base}", n)
         _turn(o, w, k, k * n, n, ((same, "same"), (swapped, "swap")))
@@ -91,7 +91,7 @@ def receive(st, dsts, desc, at=0):
     o = Op()
     width = len(dsts[0].slices)
     n = sum(d.n for d in dsts) * width
-    v = o.value("E", 1, gap(RX["E"], "E", "write"), delay("pci_receive"), n, streams=range(24, 32))
+    v = o.value("E", 1, gap(RX["E"], "E", "write"), delay("pci_receive"), n, streams=range(24, 32), op="pci_receive")
     o.unit((RX["E"],), 0, lambda q: f"pci_receive E:{v.base}", n)
     k = 0
     for d in dsts:
@@ -136,11 +136,11 @@ def send_lanes(st, src, desc):
             v = o.value("W", 1, g, c, 16 * burst)
         v.gap, v.last = min(v.gap, g), gap(DST[0], "W", "read")
         o.refs.append((s, "R", c - delay("read"), src.planes(k).ref(0, (1, n), (0, 16)), width, v, 0))
-    w = o.value("W", 1, gap(DST[0], "W", "write"), delay("distribute") - d, 16 * burst)
+    w = o.value("W", 1, gap(DST[0], "W", "write"), delay("distribute") - d, 16 * burst, op="distribute")
     w.last = gap(SHF[0], "W", "read")
     for e in range(16):
         o.unit((DST[0],), e * burst - d, lambda q, e=e: f"distribute W:{v.base}, {e:#x}, W:{w.base}", burst)
-    x = o.value("E", 1, gap(SHF[0], "E", "write"), delay("shift"), 16 * burst)
+    x = o.value("E", 1, gap(SHF[0], "E", "write"), delay("shift"), 16 * burst, op="shift")
     o.unit(SHF, 0, lambda q: f"shift W:{w.base}, up, 0x0, E:{x.base}", 16 * burst)
     c = o.meet(x, TX["E"])
     o.unit((TX["E"],), c, lambda q: f"pci_send E:{x.base}", 16 * burst)

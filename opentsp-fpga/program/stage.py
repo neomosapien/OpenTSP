@@ -23,6 +23,7 @@ VXM = tuple(range(88, 104))
 ABC, ACC, IWS = 105, 106, 104
 RX, TX = {"E": 128, "W": 142}, {"W": 126, "E": 140}       # the queue whose station is on that stream row
 DST, SHF, PRM = (116, 117, 118, 119), (122, 123), (124,)  # west SXM: reads row W, turns onto row E
+DIAGONALS = 64                                            # diagonals of a stream that the prototype tells apart
 SWEEP = 6000                                              # cycles searched for a free slot before giving up
 _text = {}
 
@@ -122,6 +123,7 @@ class Value:
     n: int
     period: int
     streams: range
+    early: int                                 # cycles before `gap` on the diagonal at which its writer dispatches
     base: int = None
 
 
@@ -132,8 +134,9 @@ class Op:
     refs: list = field(default_factory=list)       # (slice, path, cycle, Ref, period, value, plane)
     values: list = field(default_factory=list)
 
-    def value(self, row, width, g, cycle, n, period=1, streams=range(32)):
-        v = Value(row, width, g, cycle - g, g, n, period, streams)
+    def value(self, row, width, g, cycle, n, period=1, streams=range(32), op="read"):
+        """The value that instruction `op` commits at gap g in `cycle`."""
+        v = Value(row, width, g, cycle - g, g, n, period, streams, delay(op))
         self.values.append(v)
         return v
 
@@ -178,7 +181,7 @@ class Stage:
         self.text = collections.defaultdict(dict)           # queue -> {cycle: instruction}
         self.busy = collections.defaultdict(list)           # queue, or (slice, path) -> [(first, last)]
         self.bank = {}                                      # (slice, cycle, path) -> bank
-        self.srf = collections.defaultdict(list)            # (row, stream, diagonal) -> [(gap, last gap)]
+        self.srf = collections.defaultdict(list)            # (row, stream, diagonal) -> [(gap, last gap, early)]
         self.written, self.read = {}, {}                    # (slice, word) -> first readable cycle, last read cycle
         self.host_in, self.host_out = [], []                # (cycle, vectors, descriptor)
         self.streamed = {}                                  # queue -> units of its initial image, when text is fetched
@@ -211,6 +214,22 @@ class Stage:
         return last
 
     # -- placement
+    @staticmethod
+    def _apart(first, second, diagonals=0):
+        """Whether every read of value `first` precedes the dispatch of the writer of `second`, which lies downstream on the same
+        diagonal or `diagonals` cycles behind it. The prototype keeps a diagonal in one memory word and may store a result long
+        before its commit cycle, so the older value must not be needed any more by then."""
+        return first[1] < second[0] - second[2] + diagonals
+
+    def _clear(self, key, new, mine):
+        row, s, d = key
+        for away in (-DIAGONALS, 0, DIAGONALS):
+            for table in (self.srf, mine):
+                for old in table.get((row, s, d + away), ()):
+                    if not ((away <= 0 and self._apart(old, new, -away)) or (away >= 0 and self._apart(new, old, away))):
+                        return False
+        return True
+
     def _streams(self, op, t):
         """A stream group for every value of the operation at cycle t, or None."""
         mine, bases = {}, []
@@ -218,13 +237,12 @@ class Stage:
             cells = [t + v.diag + i * v.period for i in range(v.n)]
             for s in range(v.streams.start, v.streams.stop, v.width):
                 keys = [(v.row, s + k, d) for d in cells for k in range(v.width)]
-                if all(b <= v.gap or a >= v.last for key in keys for used in (self.srf.get(key, ()), mine.get(key, ()))
-                       for a, b in used):
+                if all(self._clear(key, (v.gap, v.last, v.early), mine) for key in keys):
                     break
             else:
                 return None
             for key in keys:
-                mine.setdefault(key, []).append((v.gap, v.last))
+                mine.setdefault(key, []).append((v.gap, v.last, v.early))
             bases.append(s)
         for key, used in mine.items():
             self.srf[key] += used

@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: Apache-2.0
+// The queues of the functional units other than MEM: their text becomes a stream of instructions in time order, one per clock,
+// ahead of the machine's own cycle counter.
+//
+// The decoder turns an instruction, or a Repeat of the last one, into a run: `left` issues, `gap` cycles apart. Every queue has
+// one active run and one waiting run. Text that an Ifetch brings may be used D_FETCH + 1 cycles after the Ifetch; when a queue has
+// nothing else to do, local time stops there until the text is in.
+//
+// Supported: NOP, Repeat, Ifetch and the unit's own instructions, one instruction per parcel.
+
+module unit_queues
+    import tang_pkg::*;
+#(
+    parameter int NQ = 16,
+    parameter int QB = $clog2(NQ)
+) (
+    input  logic          clk,
+    input  logic          reset,
+    input  logic          restart,
+    input  logic          load_valid,
+    input  logic [QB-1:0] load_queue,
+    input  logic [31:0]   load_unit,
+    output logic          load_ready,
+    input  logic          text_valid,
+    input  logic [QB-1:0] text_queue,
+    input  logic [31:0]   text_unit,
+    input  logic          text_last,                     // with the last unit slot of a fetch, padding or not
+    input  logic          text_end,
+    // one entry per clock: kind, cycles since the entry before, and for an instruction: cycle, queue, the 64-bit word (one unit: high)
+    output logic          out_valid,
+    output logic [1:0]    out_kind,
+    output logic [3:0]    out_wait,
+    output logic [QB+69:0] out_data,
+    input  logic          out_ready,
+    output logic          error
+);
+    // -- the text
+    logic open, u_valid, none_left, take;
+    logic [QB-1:0] open_q, q;
+    logic [7:0] open_at;
+    logic [31:0] u;
+    logic [NQ-1:0][7:0] written;
+    iq_store #(.NQ(NQ)) u_iq (.clk, .restart, .load_valid, .load_queue, .load_unit, .load_ready, .text_valid, .text_queue, .text_unit,
+                              .open, .queue(open_q), .at(open_at), .unit_valid(u_valid), .unit_data(u), .none_left, .take, .written);
+
+    // -- per queue
+    logic [NQ-1:0] active, waiting, side, burst, due;                        // burst: the run issues every cycle
+    logic [NQ-1:0][T-1:0] at, w_at;                                          // cycle of the next issue; of the waiting run's first
+    logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4
+    logic [NQ-1:0] fetching, limited;                                        // text is on its way; w_at is the time limit for it
+
+    // -- the decoder
+    logic [NQ-1:0][7:0] rd;
+    logic [NQ-1:0] blocked;
+    logic [NQ-1:0] want;
+    logic [4*T-1:0] context_[1 << QB];                                       // last dispatch, NOPs, free from, last issue
+    logic [T-1:0] fetch_at[1 << QB];                                         // when fetched text may dispatch
+    logic busy;
+    logic [T-1:0] t_last, nops, t_free, t_issue;
+    typedef enum logic [2:0] {READ, LOW, DISPATCH, EMIT, REPEAT1, REPEAT2, REPEAT3} state_t;
+    state_t state;
+    logic [31:0] high, low;
+    logic [T-1:0] c;                                                         // dispatch cycle
+    logic [T-1:0] r_at;
+    logic [11:0] r_n;
+    logic [4:0] r_gap;
+    logic [T-1:0] r_span;
+
+    for (genvar i = 0; i < NQ; i++) begin : g_want
+        assign want[i] = rd[i] != written[i] & !(blocked[i] & waiting[i]);
+    end
+    logic [QB-1:0] pick;
+    logic any_want, start;
+    always_comb begin
+        pick = '0;
+        any_want = 1'b0;
+        for (int i = NQ - 1; i >= 0; i--)
+            if (want[i]) begin
+                pick = QB'(i);
+                any_want = 1'b1;
+            end
+    end
+    assign start = !busy & any_want;
+    assign open = start;
+    assign open_q = pick;
+    assign open_at = rd[pick];
+
+    logic is_nop, is_repeat, is_wide, is_fetch;
+    assign is_nop = u[30:16] == 0;
+    assign is_repeat = high[30:22] == 9'd3;
+    assign is_fetch = high[30:22] == 9'd4;
+    assign is_wide = u[30:28] == 1 | u[30:28] == 2 | u[30:28] == 4;
+
+    logic stuck, emit;
+    assign stuck = state == READ & u_valid & !is_nop & waiting[q];           // the waiting place is taken
+    assign take = busy & u_valid & (state == READ ? !stuck : state == LOW);
+    assign emit = state == EMIT | state == REPEAT3;
+
+    // -- the runs: {queue, side}
+    logic [63:0] words[2 << QB];
+    logic [16:0] counts[2 << QB];                                            // issues left, gap
+    logic [16:0] count1;
+
+    // -- local time
+    logic [T-1:0] now, now1;
+    logic running, any_due, issue, advance, unknown, filler, finished, closing, hold, wait_next, late;
+    logic [QB-1:0] q0, q1;
+    logic [3:0] since;
+    logic [NQ-1:0] rest, limit;
+    always_comb begin
+        q0 = '0;
+        any_due = 1'b0;
+        for (int i = NQ - 1; i >= 0; i--)
+            if (due[i]) begin
+                q0 = QB'(i);
+                any_due = 1'b1;
+            end
+    end
+    assign issue = any_due & out_ready;
+    assign rest = due & ~(NQ'(issue) << q0);
+    assign wait_next = issue & (single[q0] ? waiting[q0] : near[q0] & !burst[q0]);
+    for (genvar i = 0; i < NQ; i++) begin : g_limit
+        assign limit[i] = limited[i] & w_at[i] == now1;                      // cycle now1 may need text that is still missing
+    end
+    assign late = |limit;
+    assign unknown = |(~active & waiting) | wait_next | hold | busy | any_want;
+    assign finished = !unknown & active == 0 & limited == 0 & fetching == 0 & !v1;
+    assign advance = running & rest == 0 & !unknown & !late & out_ready;
+    assign filler = running & since == 15 & !any_due & out_ready;
+    assign closing = running & finished & !any_due & out_ready & !filler;
+    logic v1;
+    logic [T-1:0] t1;
+    logic [16:0] run0;
+    assign run0 = counts[{q0, side[q0]}];
+
+    logic [T-1:0] c_new;
+    assign c_new = t_last + 1'b1 + nops;
+    always_ff @(posedge clk) begin
+        if (start) begin
+            busy <= 1'b1;
+            q <= pick;
+            {t_last, nops, t_free, t_issue} <= context_[pick];
+            state <= READ;
+        end
+        case (state)
+            READ:
+                if (take) begin
+                    high <= u;
+                    low <= '0;
+                    if (is_nop) nops <= nops + T'(u[15:0]);
+                    else state <= is_wide ? LOW : DISPATCH;
+                end else if (busy & (stuck | none_left)) begin
+                    busy <= 1'b0;
+                    context_[q] <= {t_last, nops, t_free, t_issue};
+                    blocked[q] <= stuck;
+                    if (none_left & fetching[q] & !waiting[q]) begin
+                        limited[q] <= 1'b1;
+                        w_at[q] <= fetch_at[q];
+                    end
+                end
+            LOW:
+                if (take) begin
+                    low <= u;
+                    state <= DISPATCH;
+                end
+            DISPATCH: begin
+                c <= $signed(c_new - t_free) >= 0 ? c_new : t_free;
+                nops <= '0;
+                state <= is_repeat ? REPEAT1 : EMIT;
+            end
+            EMIT: begin
+                t_last <= c;
+                t_issue <= c;
+                t_free <= c + 1'b1;
+                state <= READ;
+            end
+            REPEAT1: begin
+                t_last <= c;
+                r_n <= high[15:4];
+                r_gap <= 5'(high[3:0]) + 5'd1;
+                r_at <= t_issue + T'(high[3:0]) + 1'b1;
+                state <= REPEAT2;
+            end
+            REPEAT2: begin
+                if ($signed(c - r_at) > 0) r_at <= c;
+                r_span <= T'(r_n - 12'd1) * T'(r_gap);
+                state <= REPEAT3;
+            end
+            default: begin                                                   // REPEAT3
+                t_issue <= r_at + r_span;
+                t_free <= r_at + r_span + 1'b1;
+                state <= READ;
+            end
+        endcase
+        if (take) rd[q] <= rd[q] + 8'd1;
+        if (text_end) fetching[text_queue] <= 1'b0;
+        if (emit) begin
+            waiting[q] <= 1'b1;
+            limited[q] <= 1'b0;
+            if (state == EMIT) begin
+                words[{q, !side[q]}] <= {high, low};
+                counts[{q, !side[q]}] <= {12'd1, 5'd1};
+                w_at[q] <= c;
+                w_single[q] <= 1'b1;
+                w_near[q] <= 1'b0;
+                w_burst[q] <= 1'b0;
+                if (is_fetch) begin
+                    fetching[q] <= 1'b1;
+                    fetch_at[q] <= c + T'(D_FETCH + 1);
+                end
+            end else begin
+                words[{q, !side[q]}] <= words[{q, side[q]}];                 // the last instruction is in the other place
+                counts[{q, !side[q]}] <= {r_n, r_gap};
+                w_at[q] <= r_at;
+                w_single[q] <= r_n == 1;
+                w_near[q] <= r_gap < 4;
+                w_burst[q] <= r_gap == 1;
+            end
+        end
+
+        // -- the active runs
+        for (int i = 0; i < NQ; i++)
+            if (!active[i] & waiting[i]) begin
+                active[i] <= 1'b1;
+                waiting[i] <= 1'b0;
+                side[i] <= !side[i];
+                at[i] <= w_at[i];
+                single[i] <= w_single[i];
+                near[i] <= w_near[i];
+                burst[i] <= 1'b0;
+            end
+        if (issue) begin
+            if (single[q0]) active[q0] <= 1'b0;
+            else begin
+                counts[{q0, side[q0]}] <= {run0[16:5] - 12'd1, run0[4:0]};
+                single[q0] <= run0[16:5] == 2;
+                burst[q0] <= run0[4:0] == 1;
+            end
+        end
+        if (v1) at[q1] <= t1 + T'(count1[4:0]);
+
+        if (reset | restart) begin
+            busy <= 1'b0;
+            state <= READ;
+            rd <= '0;
+            blocked <= '0;
+            active <= '0;
+            waiting <= '0;
+            limited <= '0;
+            fetching <= '0;
+            error <= 1'b0;
+            for (int i = 0; i < 1 << QB; i++) context_[i] <= {{T{1'b1}}, {T{1'b0}}, {T{1'b0}}, {T{1'b1}}};
+        end
+        if (reset) side <= '0;
+    end
+
+    logic e_valid;
+    logic [1:0] e_kind;
+    logic [3:0] e_wait;
+    logic [QB-1:0] e_q;
+    logic e_side;
+    logic [5:0] e_now;
+    always_ff @(posedge clk) begin
+        v1 <= issue & !single[q0] & !restart;
+        hold <= wait_next;
+        q1 <= q0;
+        t1 <= now;
+        count1 <= run0;
+        if (advance) begin
+            now <= now1;
+            now1 <= now1 + 1'b1;
+        end
+        for (int i = 0; i < NQ; i++)
+            due[i] <= advance ? active[i] & (at[i] == now1 | (burst[i] & !(issue & q0 == QB'(i) & single[i]))
+                                             | (issue & q0 == QB'(i) & !single[i] & run0[4:0] == 1)) : rest[i];
+        since <= (issue | filler ? 4'd0 : since) + 4'(advance);
+        if (reset | restart) begin
+            v1 <= 1'b0;
+            hold <= 1'b0;
+            now <= '1;
+            now1 <= '0;
+            due <= '0;
+            since <= '0;
+            running <= restart;
+        end
+        if (closing) running <= 1'b0;
+
+        e_valid <= (issue | filler | closing) & !restart & !reset;
+        e_kind <= issue ? EVENT : filler ? WAIT : END;
+        e_wait <= since;
+        e_q <= q0;
+        e_side <= side[q0];
+        e_now <= now[5:0];
+        out_valid <= e_valid & !restart & !reset;
+        out_kind <= e_kind;
+        out_wait <= e_wait;
+        out_data <= {e_now, e_q, words[{e_q, e_side}]};
+    end
+endmodule
