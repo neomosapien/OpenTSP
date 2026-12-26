@@ -54,6 +54,7 @@ module tang_store (
         end
     end
 
+    logic [3:0][2:0][255:0] pairs;                                           // what the slices' memories read
     for (genvar g = 0; g < 4; g++) begin : g_group
         logic put4, put6;
         logic [1:0] bank4;
@@ -66,21 +67,20 @@ module tang_store (
             d6 <= d5;
         end
         delay #(.W(1), .N(2)) u_put6 (.clk, .d(put4), .q(put6));
-        logic [2:0][255:0] pairs;
         for (genvar p = 0; p < 3; p++) begin : g_pair
             (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] mem[512] /* verilator public_flat_rd */;
             logic [255:0] r;
             always_ff @(posedge clk) begin
                 if (put6 & at6[10:9] == 2'(p)) mem[at6[8:0]] <= d6;
                 r <= mem[at6[8:0]];
-                pairs[p] <= r;
+                pairs[g][p] <= r;
             end
         end
         logic [1:0] pair8;
         logic [255:0] s9;
         delay #(.W(2), .N(2)) u_pair (.clk, .d(at6[10:9]), .q(pair8));
         always_ff @(posedge clk) begin
-            s9 <= pair8 == 0 ? pairs[0] : pair8 == 1 ? pairs[1] : pairs[2];
+            s9 <= pair8 == 0 ? pairs[g][0] : pair8 == 1 ? pairs[g][1] : pairs[g][2];
             slice[g] <= s9;
         end
     end

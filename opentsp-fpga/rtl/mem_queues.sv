@@ -34,7 +34,7 @@ module mem_queues (
     logic [7:0] open_at;
     logic [31:0] u;
     logic [NQ-1:0][7:0] written;
-    iq_store #(.NQ(NQ)) u_iq (.clk, .restart, .load_valid, .load_queue, .load_unit, .load_ready, .text_valid(1'b0), .text_queue('0),
+    iq_store #(.NQ(NQ)) u_iq (.clk, .reset, .restart, .load_valid, .load_queue, .load_unit, .load_ready, .text_valid(1'b0), .text_queue('0),
                               .text_unit('0), .open, .queue(open_q), .at(open_at), .unit_valid(u_valid), .unit_data(u), .none_left,
                               .take, .written);
 

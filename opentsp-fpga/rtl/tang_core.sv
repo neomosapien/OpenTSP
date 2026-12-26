@@ -26,6 +26,7 @@ module tang_core (
     input  logic         in_valid,
     input  logic [255:0] in_data,
     output logic         in_ready,
+    output logic         in_taken,                       // a vector left the ingress FIFO
     // chip to host
     output logic         out_valid,
     output logic [255:0] out_data,
@@ -450,6 +451,7 @@ module tang_core (
     logic in_put, in_put1;
     assign in_ready = !in_level[9];
     assign in_put = in_valid & in_ready;
+    assign in_taken = rx7;
     delay #(.W(1), .N(7)) u_rx (.clk, .d(rx_go & !reset), .q(rx7));
     always_ff @(posedge clk) begin
         if (in_put) ingress[in_wp] <= in_data;

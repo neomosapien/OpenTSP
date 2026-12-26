@@ -7,6 +7,7 @@ module iq_store #(
     parameter int QB = $clog2(NQ)
 ) (
     input  logic          clk,
+    input  logic          reset,
     input  logic          restart,                       // the loaded side becomes the running side
     // the next stage's text; waits while fetched text arrives
     input  logic          load_valid,
@@ -39,11 +40,6 @@ module iq_store #(
         wa = text_valid ? {side, text_queue, written[text_queue][6:0]} : {!side, load_queue, loaded[load_queue][6:0]};
         wd = text_valid ? text_unit : load_unit;
     end
-    initial begin
-        side = 1'b0;
-        loaded = '0;
-        written = '0;
-    end
     always_ff @(posedge clk) begin
         if (we) mem[wa] <= wd;
         if (text_valid) written[text_queue] <= written[text_queue] + 8'd1;
@@ -51,6 +47,11 @@ module iq_store #(
         if (restart) begin
             side <= !side;
             written <= loaded;
+            loaded <= '0;
+        end
+        if (reset) begin
+            side <= 1'b0;
+            written <= '0;
             loaded <= '0;
         end
     end

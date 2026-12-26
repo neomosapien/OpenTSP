@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+// Runs the board's logic from its serial line, with a model of the DDR memory behind the vector port.
+//   board IMAGE HEADER [--efficiency PERCENT] [--latency CLOCKS] [--seed N] [--flip VECTOR] COUNT TOKEN...
+// The memory accepts a request in PERCENT of the clocks at random and answers reads in order after CLOCKS. First a few vectors are
+// written and read back over the serial line, past the end of the image. --flip inverts one bit of the image, for the adverse control.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+#include "Vtang_board.h"
+#include "verilated.h"
+
+static VerilatedContext context;
+static Vtang_board* top;
+static std::vector<uint8_t> memory;
+static uint32_t noise = 1, percent = 75, latency = 40;
+static uint64_t now = 0, reads = 0, writes = 0;
+struct Read { uint64_t at; std::vector<uint8_t> data; };
+static std::deque<Read> reading;
+static std::deque<uint8_t> to_board, from_board;
+
+static uint32_t random32() { noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5; return noise; }
+
+// The host's end of the serial line, DIVISOR clocks per bit.
+static void serial() {
+    static int tx_bit = 0, tx_wait = 0, rx_bit = 0, rx_wait = 0;
+    static uint32_t tx_shift = ~0u, rx_shift = 0;
+    if (tx_wait) tx_wait--;
+    else {
+        if (tx_bit) { tx_shift = tx_shift >> 1 | 1u << 31; tx_bit--; }
+        if (!tx_bit && !to_board.empty()) { tx_shift = ~0u << 9 | to_board.front() << 1; to_board.pop_front(); tx_bit = 10; }
+        tx_wait = tx_bit ? DIVISOR - 1 : 0;
+    }
+    top->rx = tx_bit ? tx_shift & 1 : 1;
+    if (!rx_bit) { if (!top->tx) { rx_bit = 1; rx_wait = DIVISOR + DIVISOR / 2; } }
+    else if (--rx_wait == 0) {
+        if (rx_bit <= 8) rx_shift = rx_shift >> 1 | (top->tx ? 0x80 : 0);
+        rx_wait = DIVISOR;
+        if (rx_bit++ == 9) { from_board.push_back(rx_shift); rx_bit = 0; }
+    }
+}
+
+static void clock_() {
+    serial();
+    top->mem_ready = random32() % 100 < percent;
+    top->mem_got = !reading.empty() && reading.front().at <= now;
+    if (top->mem_got) { memcpy(top->mem_got_data.data(), reading.front().data.data(), 32); reading.pop_front(); }
+    top->clk = 0;
+    top->eval();
+    if (top->mem_valid && top->mem_ready) {
+        uint64_t a = (uint64_t)top->mem_address * 32;
+        if (a + 32 > memory.size()) { printf("address %x is outside the memory\n", (unsigned)top->mem_address); exit(1); }
+        if (top->mem_write) {
+            const uint8_t* d = (const uint8_t*)top->mem_data.data();
+            for (int i = 0; i < 32; i++) if (top->mem_bytes >> i & 1) memory[a + i] = d[i];
+            writes++;
+        } else {
+            reading.push_back({now + latency, {memory.begin() + a, memory.begin() + a + 32}});
+            reads++;
+        }
+    }
+    top->clk = 1;
+    top->eval();
+    now++;
+}
+
+static uint8_t receive() {
+    for (uint64_t limit = now + 8000000; from_board.empty(); clock_())
+        if (now > limit) { printf("no answer from the board; lights %x\nFAILED\n", top->lights); exit(1); }
+    uint8_t b = from_board.front();
+    from_board.pop_front();
+    return b;
+}
+static uint64_t receive(int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v |= (uint64_t)receive() << 8 * i; return v; }
+static void send(uint64_t v, int n) { for (int i = 0; i < n; i++) to_board.push_back(v >> 8 * i); }
+static void expect(const char* what, uint64_t got, uint64_t want) {
+    if (got != want) { printf("%s: %llx, expected %llx\nFAILED\n", what, (unsigned long long)got, (unsigned long long)want); exit(1); }
+}
+
+int main(int argc, char** argv) {
+    std::vector<std::string> args;
+    long flip = -1;
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        if (a == "--efficiency") percent = atoi(argv[++i]);
+        else if (a == "--latency") latency = atoi(argv[++i]);
+        else if (a == "--seed") noise = atoi(argv[++i]) * 2654435761u | 1;
+        else if (a == "--flip") flip = atol(argv[++i]);
+        else args.push_back(a);
+    }
+    std::ifstream f(args.at(0), std::ios::binary);
+    memory.assign(std::istreambuf_iterator<char>(f), {});
+    uint32_t spare = memory.size() / 32, header = atol(args.at(1).c_str());
+    memory.resize(memory.size() + 32 * 16);
+    if (flip >= 0) memory[flip * 32] ^= 1;
+    top = new Vtang_board{&context};
+    top->rx = 1;
+    top->mem_present = 1;
+    top->reset = 1;
+    for (int i = 0; i < 8; i++) clock_();
+    top->reset = 0;
+    for (int i = 0; i < 100 * DIVISOR; i++) clock_();
+    from_board.clear();                                                      // the line's state before the reset
+
+    uint32_t sum = 0;
+    std::vector<uint32_t> words;
+    send('W', 1); send(spare, 4); send(3, 4);
+    for (int i = 0; i < 24; i++) {
+        words.push_back(random32());
+        send(words.back(), 4);
+        sum = (sum << 1 | sum >> 31) + words.back();
+    }
+    expect("store", receive(), 'K');
+    expect("checksum", receive(4), sum);
+    send('R', 1); send(spare, 4); send(3, 4);
+    for (uint32_t w : words) expect("read back", receive(4), w);
+    send('S', 1);
+    expect("status", receive(3), 0x040053);
+
+    size_t limit = atol(args.at(2).c_str());
+    send('G', 1); send(header, 4); send(args.size() - 3, 2); send(limit, 2);
+    for (size_t i = 3; i < args.size(); i++) send(atol(args[i].c_str()), 2);
+    printf("tokens");
+    uint64_t start = now;
+    while (true) {
+        uint8_t b = receive();
+        if (b == 'D') break;
+        expect("answer", b, 'T');
+        printf(" %d", (int)receive(2));
+        fflush(stdout);
+    }
+    uint64_t clocks = receive(5), cycles = receive(4);
+    printf("\n%llu clocks, %llu cycles; %llu vectors read, %llu written; %llu clocks outside\n", (unsigned long long)clocks, (unsigned long long)cycles,
+           (unsigned long long)reads, (unsigned long long)writes, (unsigned long long)(now - start));
+    send('S', 1);
+    expect("status", receive(3), 0x050053);
+    printf("passed\n");
+}
