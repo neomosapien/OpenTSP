@@ -123,7 +123,7 @@
     "rx_depth": 16
   },
   "icu": {
-    "fetch_latency": 16,
+    "fetch_latency": 28,
     "fetch_bytes_per_cycle": 16,
     "iq_depth": 512,
     "fetch_staging_depth": 8

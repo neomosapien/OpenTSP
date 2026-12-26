@@ -105,7 +105,7 @@ module unit_queues #(
     logic running, any_due, issue, advance, unknown, filler, finished, closing, hold, wait_next, late;
     logic [QB-1:0] q0, q1;
     logic [3:0] since;
-    logic [NQ-1:0] rest, limit;
+    logic [NQ-1:0] rest, limit, idle, text_left;
     always_comb begin
         q0 = '0;
         any_due = 1'b0;
@@ -117,13 +117,16 @@ module unit_queues #(
     end
     assign issue = any_due & out_ready;
     assign rest = due & ~(NQ'(issue) << q0);
-    assign wait_next = issue & (single[q0] ? waiting[q0] : near[q0] & !burst[q0]);
+    // after this instruction the queue's next one is not known yet: it is in the text, or it may be close
+    assign wait_next = issue & (single[q0] ? waiting[q0] | text_left[q0] : near[q0] & !burst[q0]);
     for (genvar i = 0; i < NQ; i++) begin : g_limit
-        assign limit[i] = fetching[i] & patience[i] == 0;                    // the next cycle may need text that is still missing
+        assign idle[i] = !active[i] & !waiting[i];
+        assign text_left[i] = rd[i] != written[i] | (busy & q == QB'(i));
+        assign limit[i] = idle[i] & fetching[i] & patience[i] == 0;          // the next cycle may need text that is still missing
     end
     assign late = |limit;
-    assign unknown = |(~active & waiting) | wait_next | hold | busy | any_want;
-    assign finished = !unknown & active == 0 & fetching == 0 & !v1;
+    assign unknown = |(~active & waiting) | |(idle & text_left) | wait_next | hold;
+    assign finished = !unknown & !busy & active == 0 & fetching == 0 & !v1;
     assign advance = running & rest == 0 & !unknown & !late & out_ready;
     // a wait is announced when it gets long, and before a stop: what this generator waits for may need the machine to go on
     assign filler = running & (since == 15 | (late & since != 0)) & !any_due & out_ready;
@@ -230,7 +233,7 @@ module unit_queues #(
             end
         end
         if (v1) at[q1] <= t1 + T'(count1[4:0]);
-        for (int i = 0; i < NQ; i++) if (advance) patience[i] <= patience[i] - 5'd1;
+        for (int i = 0; i < NQ; i++) if (advance & patience[i] != 0) patience[i] <= patience[i] - 5'd1;
         if (issue & fetch[q0]) begin
             fetching[q0] <= 1'b1;
             patience[q0] <= 5'(D_FETCH) - 5'(advance);

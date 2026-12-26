@@ -4,7 +4,7 @@
 /* verilator lint_off UNUSEDPARAM */
 
 // cycles from the dispatch of an instruction to the commit of its result
-localparam int D_MEM = 10, D_VXM = 24, D_FUNC = 60, D_SXM = 16, D_CROSS = 12, D_C2C = 2, D_ABC = 24, D_ACC = 46, D_FETCH = 16;
+localparam int D_MEM = 10, D_VXM = 24, D_FUNC = 60, D_SXM = 16, D_CROSS = 12, D_C2C = 2, D_ABC = 24, D_ACC = 46, D_FETCH = 28;
 
 // stream register gaps, counted downstream on each row
 localparam int GAP_VXM = 21, GAP_MXM_IN = 43, GAP_ACC = 2, GAP_DST = 39, GAP_TURN_IN = 40, GAP_TURN_OUT = 4, GAP_TX = 38, GAP_RX = 5;

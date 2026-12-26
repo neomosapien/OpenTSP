@@ -155,7 +155,7 @@ with open(os.path.join(HERE, "weight_map.json")) as _f:
 STAGING = [(44 if h == "E" else 0) + 4 * quad + j for _, h, quad, j in WEIGHTS["map"]]
 STAGING_WORDS = (0, 1, 128, 129)
 BLOCK = 64                                     # vectors, and cycles, of one 32 x 32 block of f16
-FETCH = 30                                     # cycles from the first ABC of a block to a fetch of text
+FETCH = 26                                     # cycles from the first ABC of a block to a fetch of text
 SECOND = 32                                    # cycles from the first ACC of a block to its second: the time the engine takes per product
 
 
