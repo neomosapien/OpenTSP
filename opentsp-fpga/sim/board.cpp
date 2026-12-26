@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Runs the board's logic from its serial line, with a model of the DDR memory behind the vector port.
-//   board IMAGE HEADER [--efficiency PERCENT] [--latency CLOCKS] [--seed N] [--flip VECTOR] COUNT TOKEN...
-// The memory accepts a request in PERCENT of the clocks at random and answers reads in order after CLOCKS. First a few vectors are
-// written and read back over the serial line, past the end of the image. --flip inverts one bit of the image, for the adverse control.
+//   board IMAGE HEADER [OPTIONS] COUNT TOKEN...     generates COUNT tokens
+//   board IMAGE --serial [OPTIONS]                  connects the serial line to standard input and output, for host/tang.py
+// Options: --efficiency PERCENT, --latency CLOCKS, --seed N, --flip VECTOR, --expect TOKEN,TOKEN...
+// The memory accepts a request in PERCENT of the clocks at random and answers reads in order after CLOCKS. In the first form, a few
+// vectors are written and read back over the serial line before the run, past the end of the image. --flip inverts bit 6 of byte 1 of
+// a vector of the image, for an adverse control of --expect.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +15,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <poll.h>
+#include <unistd.h>
 #include "Vtang_board.h"
 #include "verilated.h"
 
@@ -82,22 +87,53 @@ static void expect(const char* what, uint64_t got, uint64_t want) {
     if (got != want) { printf("%s: %llx, expected %llx\nFAILED\n", what, (unsigned long long)got, (unsigned long long)want); exit(1); }
 }
 
+// Standard input and output are the serial line. Time stands still while nothing runs and nothing arrives.
+static int bridge() {
+    uint64_t busy = now;
+    bool open = true;
+    while (true) {
+        if (now % 1024 == 0 || now - busy > 1000) {
+            pollfd p{0, POLLIN, 0};
+            bool idle = now - busy > 1000;
+            if (idle && !open) return 0;
+            if (open && poll(&p, 1, idle ? -1 : 0) > 0) {
+                uint8_t buffer[4096];
+                ssize_t n = read(0, buffer, sizeof buffer);
+                if (n <= 0) open = false;
+                else to_board.insert(to_board.end(), buffer, buffer + n);
+                busy = now;
+            }
+        }
+        if (!to_board.empty() || top->lights & 4) busy = now;
+        clock_();
+        if (!from_board.empty()) {
+            if (write(1, &from_board.front(), 1) != 1) return 0;
+            from_board.pop_front();
+            busy = now;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> args;
     long flip = -1;
+    bool pipe = false;
+    std::string expected, found;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--efficiency") percent = atoi(argv[++i]);
         else if (a == "--latency") latency = atoi(argv[++i]);
         else if (a == "--seed") noise = atoi(argv[++i]) * 2654435761u | 1;
         else if (a == "--flip") flip = atol(argv[++i]);
+        else if (a == "--expect") expected = argv[++i];
+        else if (a == "--serial") pipe = true;
         else args.push_back(a);
     }
     std::ifstream f(args.at(0), std::ios::binary);
     memory.assign(std::istreambuf_iterator<char>(f), {});
-    uint32_t spare = memory.size() / 32, header = atol(args.at(1).c_str());
+    uint32_t spare = memory.size() / 32;
     memory.resize(memory.size() + 32 * 16);
-    if (flip >= 0) memory[flip * 32] ^= 1;
+    if (flip >= 0) memory[flip * 32 + 1] ^= 0x40;
     top = new Vtang_board{&context};
     top->rx = 1;
     top->mem_present = 1;
@@ -107,7 +143,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 100 * DIVISOR; i++) clock_();
     from_board.clear();                                                      // the line's state before the reset
 
-    uint32_t sum = 0;
+    if (pipe) return bridge();
+
+    uint32_t sum = 0, header = atol(args.at(1).c_str());
     std::vector<uint32_t> words;
     send('W', 1); send(spare, 4); send(3, 4);
     for (int i = 0; i < 24; i++) {
@@ -131,7 +169,9 @@ int main(int argc, char** argv) {
         uint8_t b = receive();
         if (b == 'D') break;
         expect("answer", b, 'T');
-        printf(" %d", (int)receive(2));
+        std::string token = std::to_string(receive(2));
+        printf(" %s", token.c_str());
+        found += (found.empty() ? "" : ",") + token;
         fflush(stdout);
     }
     uint64_t clocks = receive(5), cycles = receive(4);
@@ -139,5 +179,6 @@ int main(int argc, char** argv) {
            (unsigned long long)reads, (unsigned long long)writes, (unsigned long long)(now - start));
     send('S', 1);
     expect("status", receive(3), 0x050053);
+    if (!expected.empty() && found != expected) { printf("expected %s\nFAILED\n", expected.c_str()); return 1; }
     printf("passed\n");
 }

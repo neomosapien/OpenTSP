@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The memory image that the board runs from: ddr.bin, then program.json in the format of rtl/tang_board.sv.
 
-usage: image.py PACKAGE_DIR > IMAGE        prints the address of the header, in vectors, to stderr"""
+usage: image.py PACKAGE_DIR                writes image.bin and image.json there"""
 import json
 import os
 import struct
@@ -49,15 +49,17 @@ def program(p, at, end_token=50256):
     return bytes(out), header
 
 
-def build(package):
+def main(package):
     with open(os.path.join(package, "ddr.bin"), "rb") as f:
         data = f.read()
     with open(os.path.join(package, "program.json")) as f:
-        text, header = program(json.load(f), len(data) // VECTOR)
-    return data + text, header
+        p = json.load(f)
+    text, header = program(p, len(data) // VECTOR)
+    with open(os.path.join(package, "image.bin"), "wb") as f:
+        f.write(data + text)
+    with open(os.path.join(package, "image.json"), "w") as f:
+        json.dump({"header": header, "positions": p["positions"], "vectors": len(data + text) // VECTOR}, f)
 
 
 if __name__ == "__main__":
-    image, header = build(sys.argv[1])
-    print(header, file=sys.stderr)
-    sys.stdout.buffer.write(image)
+    main(sys.argv[1])
