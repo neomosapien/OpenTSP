@@ -11,3 +11,4 @@ ots-isa = { path = "../../../opentsp-sw-toolchain/crates/ots-isa" }
 ots-profile = { path = "../../../opentsp-sw-toolchain/crates/ots-profile" }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 tsp-iss = { path = "../../../opentsp-iss/crates/tsp-iss" }
+tsp-numerics = { path = "../../../opentsp-iss/crates/tsp-numerics" }

@@ -323,7 +323,7 @@ target/release/tang-sim opentsp-fpga/config/tang138k.json PACKAGE_DIR 8 7454 240
 
 A tile with its complete VXM lane is estimated at 7.2 K LUT, or 78% of the logic beside its inner bands. Two spare strips above and below take the overflow.
 
-**Timing.** The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). Place and route of the full skeleton, pinned to the floorplan, is in progress. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
+**Timing.** The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). The full skeleton, pinned to the floorplan, routed completely at 108 MHz (M, one seed). Its slowest path is a leading-zero count and shift inside the VXM adder, 4.2 ns of logic and 5.0 ns of routing, so the real adder splits that stage. The skeleton has real datapath widths but stand-in control, and the flow's timing model is approximate, so 100 MHz still needs a Gowin build. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
 
 Reductions held in reserve, in order:
 

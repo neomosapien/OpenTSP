@@ -390,6 +390,7 @@ dependencies = [
  "ots-profile",
  "serde_json",
  "tsp-iss",
+ "tsp-numerics",
 ]
 
 [[package]]
