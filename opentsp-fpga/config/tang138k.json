@@ -5,13 +5,13 @@
     "superlanes": 2,
     "srf_positions": 45,
     "streams_per_row": 32,
-    "mem_slices_per_hemisphere": 16
+    "mem_slices_per_hemisphere": 12
   },
   "sram": {
     "slices": 88,
-    "words_per_slice": 65536,
-    "bank_bit": 15,
-    "addr_bits": 16
+    "words_per_slice": 256,
+    "bank_bit": 7,
+    "addr_bits": 13
   },
   "mxm": {
     "rows": 32,
@@ -39,36 +39,36 @@
       "d_skew": 0
     },
     "mem": {
-      "d_func": 8,
+      "d_func": 6,
       "d_skew": 0
     },
     "vxm": {
-      "d_func": 4,
+      "d_func": 12,
       "d_skew": 0
     },
     "mxm_lw": {
-      "d_func": 2,
+      "d_func": 8,
       "d_skew": 0
     },
     "mxm_iw": {
-      "d_func": 1,
+      "d_func": 8,
       "d_skew": 0
     },
     "mxm_abc": {
-      "d_func": 4,
+      "d_func": 48,
       "d_skew": 0,
       "occupancy_f16": 1
     },
     "mxm_acc": {
-      "d_func": 4,
+      "d_func": 48,
       "d_skew": 0
     },
     "sxm": {
-      "d_func": 4,
+      "d_func": 10,
       "d_skew": 0
     },
     "sxm_cross": {
-      "d_func": 4,
+      "d_func": 10,
       "d_skew": 0
     },
     "c2c": {
@@ -76,36 +76,36 @@
       "d_skew": 0,
       "rtdeskew_floor": 1
     },
-    "sxm_map_ready": 4,
+    "sxm_map_ready": 10,
     "overrides": [
       {
         "entry": "Exp",
-        "d_func": 4,
+        "d_func": 48,
         "d_skew": 0
       },
       {
         "entry": "Log",
-        "d_func": 4,
+        "d_func": 48,
         "d_skew": 0
       },
       {
         "entry": "Permute",
-        "d_func": 4,
+        "d_func": 10,
         "d_skew": 0
       },
       {
         "entry": "RSqrt",
-        "d_func": 4,
+        "d_func": 48,
         "d_skew": 0
       },
       {
         "entry": "TanH",
-        "d_func": 4,
+        "d_func": 48,
         "d_skew": 0
       },
       {
         "entry": "Transpose",
-        "d_func": 4,
+        "d_func": 10,
         "d_skew": 0
       }
     ]
@@ -125,12 +125,12 @@
   "icu": {
     "fetch_latency": 4,
     "fetch_bytes_per_cycle": 16,
-    "iq_depth": 1024,
+    "iq_depth": 512,
     "fetch_staging_depth": 8
   },
   "host": {
-    "cycles_per_vector": 10,
-    "ingress_depth": 16,
+    "cycles_per_vector": 1,
+    "ingress_depth": 256,
     "doorbells": 16,
     "remote_csr": true
   },
