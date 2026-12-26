@@ -29,6 +29,18 @@ fpga-program:
     cargo build --release -q -p tang-sim
     python3 opentsp-fpga/tests/test_program.py
 
+# The FPGA prototype's RTL in Verilator: the arithmetic units against tsp-numerics, the queue generators, and the whole model on the
+# core and on the board's logic, against the simulator, with fault controls (docs/fpga-prototype.md).
+fpga-rtl:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source "${OPENTSP_TOOLCHAIN:-$HOME/.local/opt/opentsp-toolchain}/env.sh"
+    cargo build --release -q -p tang-sim
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    bash opentsp-fpga/sim/units.sh "$work"
+    python3 opentsp-fpga/tests/test_rtl.py
+    python3 opentsp-fpga/tests/test_board.py
+
 # The code-quality gate: rustfmt, clippy (warnings denied), pyflakes, shell syntax (tools/lint.sh).
 lint:
     bash tools/lint.sh

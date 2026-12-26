@@ -1,0 +1,5 @@
+create_clock -name sys_clk -period 20 [get_ports {sys_clk}]
+create_clock -name clk100 -period 10 [get_nets {clk100}]
+create_clock -name memory_clk -period 2.5 [get_nets {memory_clk}]
+create_clock -name clk -period 10 [get_pins {u_ddr3/gw3_top/u_ddr_phy_top/fclkdiv/CLKOUT}]
+set_clock_groups -asynchronous -group [get_clocks {sys_clk}] -group [get_clocks {clk100}] -group [get_clocks {memory_clk}] -group [get_clocks {clk}]

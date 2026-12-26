@@ -117,10 +117,10 @@ def read(record, slices, base, n, dtype):
 
 def value(record, name, n):
     if name == "x":                                                # tinystories.Fixed.x
-        return np.concatenate([read(record, (48, 49, 50, 51), 160, 4, "<f4"), read(record, (4, 5, 6, 7), 160, 4, "<f4")])
+        return np.concatenate([read(record, (4, 5, 6, 7), 160, 4, "<f4"), read(record, (48, 49, 50, 51), 160, 4, "<f4")])
     if name == "input":
-        return read(record, (3, 7), 0, n // 32, "<f2")
-    return read(record, (46, 47, 51, 54), 0, n // 32, "<f4")
+        return read(record, (47, 51), 0, n // 32, "<f2")
+    return read(record, (2, 3, 7, 10), 0, n // 32, "<f4")
 
 
 def compare(tensors, dump, tokens):

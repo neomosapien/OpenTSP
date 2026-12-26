@@ -159,6 +159,13 @@ FETCH = 26                                     # cycles from the first ABC of a 
 SECOND = 32                                    # cycles from the first ACC of a block to its second: the time the engine takes per product
 
 
+def _sums(block, cols):
+    """The first of the four streams on row E for a block's results. An accumulator is written long before its commit cycle, so the
+    word must have had its last reader by the next dispatch. A store in the near hemisphere is in time after 64 cycles; the other
+    readers follow sums of several blocks, which take turns."""
+    return 4 * (block % 2) if cols > 1 else 0
+
+
 def matrix(st, groups, cols, x, x_levels, modes, text, desc, store=None, last=None):
     """`groups` row groups of `cols` blocks, streamed from the host. x (two planes) is read in the order of x_levels, once per
     product. modes(j): the (mode, accumulator) of each product of block j of a group, one or two. The two ABCs are
@@ -195,12 +202,13 @@ def matrix(st, groups, cols, x, x_levels, modes, text, desc, store=None, last=No
     done = [acc + (cols * (g + 1) - 1) * BLOCK + delay("acc") for g in range(groups)]
     for b in range(blocks):
         st.ports += [("r", use + b * BLOCK + j, "W", 16 + k, 43) for j in range(per) for k in range(2)]
-        st.ports += [("w", acc + b * BLOCK + SECOND * j + delay("acc"), "E", k, gap(ACC, "E", "write")) for j in range(per) for k in range(4)]
+        st.ports += [("w", acc + b * BLOCK + SECOND * j + delay("acc"), "E", _sums(b, cols) + k, gap(ACC, "E", "write"))
+                     for j in range(per) for k in range(4)]
     if store is not None:
         for k, s in enumerate(store.slices):
             c = done[0] + gap(s, "E", "read") - gap(ACC, "E", "write")
-            levels = ([(SECOND - 1, 1, 2)] if pair else []) + [(cols * BLOCK - (2 * SECOND if pair else 1), 1, groups)]
-            _loop(st, s, c, f"write {store.base:#x}, E:{k}, 0x0", levels)
+            levels, wait = [(SECOND - 1, 1, 2)] if pair else [], cols * BLOCK - (2 * SECOND if pair else 1)
+            _loop(st, s, c, f"write {store.base:#x}, E:{_sums(cols - 1, cols) + k}, 0x0", levels + [(wait, 1, groups)])
             for i in range(store.n):
                 st.written[(s, store.base + i)] = done[-1] + 64
     if last is not None:
@@ -264,7 +272,7 @@ def _fetched_text(st, groups, cols, pair, modes, use, acc, text):
                     events.append((c + 1, "repeat 0x1, 0x0"))
             else:
                 mode = modes(b % cols)
-                events += [(c + SECOND * j, f"acc.f32 E:0, {m}, {a}") for j, (m, a) in enumerate(mode)]
+                events += [(c + SECOND * j, f"acc.f32 E:{_sums(b, cols)}, {m}, {a}") for j, (m, a) in enumerate(mode)]
         events += [(fetch + shift + i * period, "ifetch W:18") for i in range(chunks)]
         chunk = []
         for c, x in sorted(events):
@@ -321,25 +329,25 @@ def _fetched_text(st, groups, cols, pair, modes, use, acc, text):
 
 
 def best_of_groups(st, done, spacing, best, group, text):
-    """Each row group's 32 results (committed at done[g] on E:0..3) against the best so far, lane by lane. Word `best` holds the best
+    """Each row group's 32 results (committed at done[g] on E:4..7, an odd block's) against the best so far, lane by lane. Word `best` holds the best
     f32; word `group` the current group number in planes 0 and 1 and the best one's in planes 2 and 3, as u16."""
     t = done[0] + gap(VXM[0], "E", "read") - gap(ACC, "E", "write")
     later = t + delay("cmp.gt.f32") + 1                          # an operation chained to the comparison
     apart, groups = later - t, len(done)
-    chain = {VXM[13]: [(t, "cmp.gt.f32 W:8, E:0, W:4"), (later, "select.u16 E:6, W:4, W:6, W:8.chain")],
-             VXM[14]: [(t, "max.f32 E:4, E:0, W:4")],
-             VXM[15]: [(t, "cmp.eq.f32 W:12, W:4, W:4"), (later, "sub_mod.u16 E:4, W:4, W:12.chain")]}     # minus all ones: plus one
+    chain = {VXM[13]: [(t, "cmp.gt.f32 E:16, E:4, E:12"), (later, "select.u16 W:22, E:12, E:14, E:16.chain")],
+             VXM[14]: [(t, "max.f32 W:20, E:4, E:12")],
+             VXM[15]: [(t, "cmp.eq.f32 E:20, E:12, E:12"), (later, "sub_mod.u16 W:20, E:12, E:20.chain")]}     # minus all ones: plus one
     for k, s in enumerate(best.slices):
         levels = [(apart - 1, group.base - best.base, 2), (spacing - 2 * apart, best.base - group.base, groups)]
-        _loop(st, s, t - (gap(VXM[0], "W", "read") - gap(s, "W", "write")) - delay("read"), f"read {best.base:#x}, W:{4 + k}, 0x0", levels)
-        _loop(st, s, t + delay("max.f32") + gap(s, "E", "read") - gap(VXM[0], "E", "write"), f"write {best.base:#x}, E:{4 + k}, 0x0", levels)
+        _loop(st, s, t - (gap(VXM[0], "E", "read") - gap(s, "E", "write")) - delay("read"), f"read {best.base:#x}, E:{12 + k}, 0x0", levels)
+        _loop(st, s, t + delay("max.f32") + gap(s, "W", "read") - gap(VXM[0], "W", "write"), f"write {best.base:#x}, W:{20 + k}, 0x0", levels)
     s, base = text
     share, fetch, words = spacing // 4, later + 20, []           # the queues fetch in turn
     for i, (q, events) in enumerate(chain.items()):
         runs, prev = [], -1
         for g in range(3):
             run = []
-            for c, x in [(c + g * spacing, x) for c, x in events] + [(fetch + i * share + g * spacing, "ifetch W:20")]:
+            for c, x in [(c + g * spacing, x) for c, x in events] + [(fetch + i * share + g * spacing, "ifetch E:28")]:
                 run += nop(c - prev - 1) + encode(q, x)
                 prev = c
             runs.append(run)
@@ -350,15 +358,15 @@ def best_of_groups(st, done, spacing, best, group, text):
         words += [padded[:8], padded[8:]]
     words += [[0xffffffff] * 8] * 2
     st.more_words = [(s, base + i, w) for i, w in enumerate(words)]
-    c = fetch - (gap(VXM[0], "W", "read") - gap(s, "W", "write")) - delay("read")
+    c = fetch - (gap(VXM[0], "E", "read") - gap(s, "E", "write")) - delay("read")
     if groups > 1:
-        _loop(st, s, c, f"read {base:#x}, W:20, 0x0", [(0, 1, 2), (share - 2, 1, 3), (spacing - 3 * share, -5, groups - 1)])
+        _loop(st, s, c, f"read {base:#x}, E:28, 0x0", [(0, 1, 2), (share - 2, 1, 3), (spacing - 3 * share, -5, groups - 1)])
     for i in range(3):
         at = c + (groups - 1) * spacing + i * share
-        st.put(s, at, f"read {base + 6:#x}, W:20, 0x0")
+        st.put(s, at, f"read {base + 6:#x}, E:28, 0x0")
         st.put(s, at + 1, "step 0x1")
     st.vector_ops += 5 * groups
     for g in range(groups):
         for at in (t, later):
-            st.ports += [("r", at + g * spacing, "W", 4 + k, 21) for k in range(4)]
-        st.ports += [("r", t + g * spacing, "E", k, 21) for k in range(4)]
+            st.ports += [("r", at + g * spacing, "E", 12 + k, 21) for k in range(4)]
+        st.ports += [("r", t + g * spacing, "E", 4 + k, 21) for k in range(4)]

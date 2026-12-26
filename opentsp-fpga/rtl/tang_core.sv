@@ -615,4 +615,8 @@ module tang_core (
             wr_data[b] <= data;
         end
     end
+
+`ifdef TANG_CHECK
+`include "reuse_check.svh"
+`endif
 endmodule

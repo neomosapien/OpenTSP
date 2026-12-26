@@ -13,8 +13,8 @@ import time
 
 from stage import IWS, RX, delay, gap
 
-SLICES = [(h, quad, j) for h, quad, j in [("W", q, j) for q in range(3) for j in range(3)] + [("E", 0, 0), ("E", 0, 1), ("E", 1, 0),
-          ("E", 1, 1), ("E", 1, 2), ("E", 2, 0), ("E", 2, 1)]]
+SLICES = [(h, quad, j) for h, quad, j in [("E", q, j) for q in range(3) for j in range(3)] + [("W", 0, 0), ("W", 0, 1), ("W", 1, 0),
+          ("W", 1, 1), ("W", 1, 2), ("W", 2, 0), ("W", 2, 1)]]
 SLACK, STEPS = 12, 15000
 
 
@@ -58,7 +58,7 @@ def search(seed, seconds):
     """Simulated annealing from random starts."""
     rng, best, end = random.Random(seed), None, time.monotonic() + seconds
     while best is None or time.monotonic() < end:
-        off, places = rng.randrange(66, 86), SLICES[:]
+        off, places = rng.randrange(60, 100), SLICES[:]
         score = lambda p: 99 if (c := cost(p, off)) is None else c
         for _ in range(3000):                                                 # a feasible start
             rng.shuffle(places)

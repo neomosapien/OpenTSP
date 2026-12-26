@@ -64,8 +64,8 @@ class Program(unittest.TestCase):
         self.assertEqual((count, arrays), (4, 4 * 82))
 
     def test_the_comparison_catches_one_wrong_bit(self):
-        step = tinystories.stages()[1].index(("norm_1", 7))                       # in the first token; word 160 of slice 48 holds x
-        at = step * reference.STEP + 16 + (reference.SLICES.index(48) * 256 + 160) * 32 + 9
+        step = tinystories.stages()[1].index(("norm_1", 7))                       # in the first token; word 160 of slice 4 holds x
+        at = step * reference.STEP + 16 + (reference.SLICES.index(4) * 256 + 160) * 32 + 9
         with open(self.dump, "r+b") as f:
             f.seek(at)
             byte = f.read(1)[0]

@@ -17,11 +17,20 @@
 #include <vector>
 #include <poll.h>
 #include <unistd.h>
+#ifdef BOARD_TOP                                                                   // board/top.sv with sim/gowin_model.sv
+#include "Vtang138k_top.h"
+#include "Vtang138k_top___024root.h"
+typedef Vtang138k_top Board;
+#define rx uart_rx
+#define tx uart_tx
+#else
 #include "Vtang_board.h"
+typedef Vtang_board Board;
+#endif
 #include "verilated.h"
 
 static VerilatedContext context;
-static Vtang_board* top;
+static Board* top;
 static std::vector<uint8_t> memory;
 static uint32_t noise = 1, percent = 75, latency = 40;
 static uint64_t now = 0, reads = 0, writes = 0;
@@ -50,6 +59,26 @@ static void serial() {
     }
 }
 
+#ifdef BOARD_TOP
+static auto& ddr() { return top->rootp->tang138k_top__DOT__u_ddr3__DOT__mem; }
+static int lights() { return ~top->led & 15; }
+static void clock_() {
+    serial();
+    top->sys_clk = 0;
+    top->eval();
+    top->sys_clk = 1;
+    top->eval();
+    now++;
+}
+static void begin() {
+    for (size_t i = 0; i < memory.size() / 32; i++) memcpy(ddr()[i].data(), &memory[32 * i], 32);
+    top->rst_n = 0;
+    for (int i = 0; i < 8; i++) clock_();
+    top->rst_n = 1;
+    for (int i = 0; i < 400; i++) clock_();
+}
+#else
+static int lights() { return top->lights; }
 static void clock_() {
     serial();
     top->mem_ready = random32() % 100 < percent;
@@ -74,9 +103,17 @@ static void clock_() {
     now++;
 }
 
+static void begin() {
+    top->mem_present = 1;
+    top->reset = 1;
+    for (int i = 0; i < 8; i++) clock_();
+    top->reset = 0;
+}
+#endif
+
 static uint8_t receive() {
     for (uint64_t limit = now + 8000000; from_board.empty(); clock_())
-        if (now > limit) { printf("no answer from the board; lights %x\nFAILED\n", top->lights); exit(1); }
+        if (now > limit) { printf("no answer from the board; lights %x\nFAILED\n", lights()); exit(1); }
     uint8_t b = from_board.front();
     from_board.pop_front();
     return b;
@@ -104,7 +141,7 @@ static int bridge() {
                 busy = now;
             }
         }
-        if (!to_board.empty() || top->lights & 4) busy = now;
+        if (!to_board.empty() || lights() & 4) busy = now;
         clock_();
         if (!from_board.empty()) {
             if (write(1, &from_board.front(), 1) != 1) return 0;
@@ -134,12 +171,9 @@ int main(int argc, char** argv) {
     uint32_t spare = memory.size() / 32;
     memory.resize(memory.size() + 32 * 16);
     if (flip >= 0) memory[flip * 32 + 1] ^= 0x40;
-    top = new Vtang_board{&context};
+    top = new Board{&context};
     top->rx = 1;
-    top->mem_present = 1;
-    top->reset = 1;
-    for (int i = 0; i < 8; i++) clock_();
-    top->reset = 0;
+    begin();
     for (int i = 0; i < 100 * DIVISOR; i++) clock_();
     from_board.clear();                                                      // the line's state before the reset
 

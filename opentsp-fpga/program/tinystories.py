@@ -22,9 +22,9 @@ LANES = 32
 
 W0, W1, W2 = (0, 1, 2, 3), (4, 5, 6, 7), (8, 9, 10, 11)
 E0, E1, E2 = (44, 45, 46, 47), (48, 49, 50, 51), (52, 53, 54, 55)
-RESULT = (46, 47, 51, 54)                                        # not staging slices: free while weights stream
-INPUT = (3, 7)
-MXM_TEXT, HEAD_TEXT = 11, 55
+RESULT = (2, 3, 7, 10)                                           # near the accumulators; not staging slices: free while weights stream
+INPUT = (47, 51)
+MXM_TEXT, HEAD_TEXT = 55, 11
 HEAD_TEXT_BASE = 248
 
 # -- DDR, in 32-byte vectors
@@ -47,17 +47,17 @@ def desc(base, *levels, layer=0, index=None, row=(0, 0), lane=False):
 
 # -- words that keep their place between stages (bank 1 where a slice also stages weights or holds results)
 class Fixed:
-    x = (Arr(E1, 160, 4), Arr(W1, 160, 4))                       # the residual stream, two halves on separate quads
-    mask = (Arr(W2, 130, 4), Arr(W2, 134, 4))                    # +inf at visible positions, -inf at later ones
-    minus1, half, one = Arr(W2, 140, 1), Arr(W2, 141, 1), Arr(W2, 142, 1)
-    mean, eps, cube, root = Arr(W2, 143, 1), Arr(W2, 144, 1), Arr(W2, 145, 1), Arr(W2, 146, 1)
-    inf, minus_inf = Arr(W0, 135, 1), Arr(E0, 135, 1)
-    lane, top, scale = Arr(W2, 149, 1), Arr(W2, 150, 1), Arr(W2, 151, 1)      # i32: lane number, largest id, 32
-    index = Arr(E2, 130, 8)                                      # f32: the positions 0..255
-    heads = Arr((0, 1), 130, 2)                                  # b16: lanes 0..15, lanes 16..31
-    heads32 = Arr(W0, 134, 1)                                    # b32: lanes 0..15
-    maps = Arr((2,), 140, 17)                                    # SXM maps: lane 0..15, swap
-    flag = Arr((44, 45), 130, 1)                                 # b16: position & 16
+    x = (Arr(W1, 160, 4), Arr(E1, 160, 4))                       # the residual stream, two halves on separate quads
+    mask = (Arr(E2, 130, 4), Arr(E2, 134, 4))                    # +inf at visible positions, -inf at later ones
+    minus1, half, one = Arr(E2, 140, 1), Arr(E2, 141, 1), Arr(E2, 142, 1)
+    mean, eps, cube, root = Arr(E2, 143, 1), Arr(E2, 144, 1), Arr(E2, 145, 1), Arr(E2, 146, 1)
+    inf, minus_inf = Arr(E0, 135, 1), Arr(W0, 135, 1)
+    lane, top, scale = Arr(E2, 149, 1), Arr(E2, 150, 1), Arr(E2, 151, 1)      # i32: lane number, largest id, 32
+    index = Arr(W2, 130, 8)                                      # f32: the positions 0..255
+    heads = Arr((44, 45), 130, 2)                                  # b16: lanes 0..15, lanes 16..31
+    heads32 = Arr(E0, 134, 1)                                    # b32: lanes 0..15
+    maps = Arr((46,), 140, 17)                                    # SXM maps: lane 0..15, swap
+    flag = Arr((0, 1), 130, 1)                                 # b16: position & 16
 
 
 def constants():
@@ -107,40 +107,40 @@ def maps(st):
 def layer_norm(st, x, gain, bias, out):
     """out (two f16 planes) = (x - mean) / sqrt(variance + eps) * gain + bias."""
     F = Fixed
-    s, r = Arr(E0, 10, 1), Arr(E2, 10, 1)
-    total, two = Arr(W0, 10, 1), (Arr(W1, 10, 1), Arr(E1, 10, 1))
-    tree(st, "add.f32", s, x, 1, [pair((W0, 12), (E0, 12), 2), pair((W0, 16), (E0, 16), 1)])
+    s, r = Arr(W0, 10, 1), Arr(W2, 10, 1)
+    total, two = Arr(E0, 10, 1), (Arr(E1, 10, 1), Arr(W1, 10, 1))
+    tree(st, "add.f32", s, x, 1, [pair((E0, 12), (W0, 12), 2), pair((E0, 16), (W0, 16), 1)])
     across(st, "add", "f32", total, s, (r, *two))
-    mu, minus = Arr(E0, 20, 1), Arr(E0, 21, 1)
+    mu, minus = Arr(W0, 20, 1), Arr(W0, 21, 1)
     vop(st, "mul.f32", mu, total, F.mean)
-    y = pair((W0, 20), (E2, 20), 4)
+    y = pair((E0, 20), (W2, 20), 4)
     for a, b in zip(y, x):
         vop(st, "sub.f32", a, b, mu.ref(0, (0, 4)))
-    sq = pair((W0, 24), (E0, 24), 4)
+    sq = pair((E0, 24), (W0, 24), 4)
     for a, b in zip(sq, y):
         vop(st, "mul.f32", a, b, b)
-    tree(st, "add.f32", s, sq, 1, [pair((W0, 12), (E0, 12), 2), pair((W0, 16), (E0, 16), 1)])
+    tree(st, "add.f32", s, sq, 1, [pair((E0, 12), (W0, 12), 2), pair((E0, 16), (W0, 16), 1)])
     across(st, "add", "f32", total, s, (r, *two))
-    var, root = Arr(E0, 22, 1), Arr(E0, 23, 1)
+    var, root = Arr(W0, 22, 1), Arr(W0, 23, 1)
     vop(st, "mul.f32", minus, total, F.mean)
     vop(st, "add.f32", var, minus, F.eps)
     vop(st, "rsqrt.f32", root, var)
     for i, (a, b) in enumerate(zip(y, x)):
-        z, w = Arr(W2, 20 + 4 * i, 4), Arr(E1, 20 + 4 * i, 4)
+        z, w = Arr(E2, 20 + 4 * i, 4), Arr(W1, 20 + 4 * i, 4)
         vop(st, "mul.f32", z, a, root.ref(0, (0, 4)))
         vop(st, "mul.f32", w, z, gain.part(4 * i, 4))
-        vop(st, "add.f32", Arr(W2, 30 + 4 * i, 4), w, bias.part(4 * i, 4))
-        vop(st, "convert.f32.f16", out.part(4 * i, 4), Arr(W2, 30 + 4 * i, 4))
+        vop(st, "add.f32", Arr(E2, 30 + 4 * i, 4), w, bias.part(4 * i, 4))
+        vop(st, "convert.f32.f16", out.part(4 * i, 4), Arr(E2, 30 + 4 * i, 4))
 
 
 def embed():
     """x = token row + position row; the attention mask of the position."""
     st, F = Stage("embed"), Fixed
-    tok, wpe, pos = Arr((8, 9), 40, 8), Arr(E0, 40, 8), Arr(E0, 48, 1)
+    tok, wpe, pos = Arr((52, 53), 40, 8), Arr(W0, 40, 8), Arr(W0, 48, 1)
     receive(st, [wpe, pos], desc(POSITION, (36, 1), index="position", row=(32 * 64, 64)))
     receive(st, [F.flag], desc(POSITION + 36, (2, 1), index="position", row=(32 * 64, 64)))
     receive(st, [tok], desc(WTE, (8, 64), (2, 1), index="token", row=(512, 2)))
-    wide, seen = Arr(W0, 40, 8), Arr(E1, 40, 8)
+    wide, seen = Arr(E0, 40, 8), Arr(W1, 40, 8)
     vop(st, "convert.f16.f32", wide, tok)
     for i, x in enumerate(F.x):
         vop(st, "add.f32", x, wide.part(4 * i, 4), wpe.part(4 * i, 4))
@@ -152,7 +152,7 @@ def embed():
 
 def first_norm():
     st = Stage("norm_0")
-    gain, bias = Arr(E0, 50, 8), Arr(E2, 50, 8)
+    gain, bias = Arr(W0, 50, 8), Arr(W2, 50, 8)
     maps(st)
     receive(st, [gain, bias], desc(LN_1, (64, 1)))
     layer_norm(st, Fixed.x, gain, bias, Arr(INPUT, 0, 8))
@@ -180,7 +180,7 @@ def cache():
     st, F = Stage("cache"), Fixed
     maps(st)
     qkv = Arr(RESULT, 0, 24)
-    q, k, v, swapped = Arr((8, 9), 10, 8), Arr((4, 5), 10, 8), Arr((8, 9), 20, 8), Arr((48, 49), 10, 8)
+    q, k, v, swapped = Arr((52, 53), 10, 8), Arr((48, 49), 10, 8), Arr((52, 53), 20, 8), Arr((4, 5), 10, 8)
     for i, a in enumerate((q, k, v)):
         vop(st, "convert.f32.f16", a, qkv.part(8 * i, 8))
     for h in (0, 1):
@@ -189,7 +189,7 @@ def cache():
     send(st, k, base)
     turned = turn(st, v, (swapped, "swap"))
     load_maps(st, [(K.DST[0], e, e) for e in range(16)], F.maps, turned + 32)
-    out, flag = Arr((0, 1), 20, 16), F.flag.ref(0, (0, 8))
+    out, flag = Arr((44, 45), 20, 16), F.flag.ref(0, (0, 8))
     vop(st, "select.b16", out.part(0, 8), swapped, v, flag)
     vop(st, "select.b16", out.part(8, 8), v, swapped, flag)
     send_lanes(st, out, desc(CACHE + 4096, (16, 2), (2, 32), (8, 512), (2, 1), layer=8192, index="position", row=(64, 0), lane=True))
@@ -204,9 +204,9 @@ def scores():
     return st
 
 
-SOFTMAX_TEMPS = [((W2, 0), (E1, 170), 32), ((W2, 40), (E1, 210), 16)]
-SOFTMAX_ROWS = (Arr(E0, 210, 16), (Arr(E2, 210, 16), Arr(W1, 70, 16), Arr(E1, 230, 16)))
-SOFTMAX_EXP = pair((W0, 0), (E0, 140), 64)                       # vectors 0..3 and 4..7 of every head
+SOFTMAX_TEMPS = [((E2, 0), (W1, 170), 32), ((E2, 40), (W1, 210), 16)]
+SOFTMAX_ROWS = (Arr(W0, 210, 16), (Arr(W2, 210, 16), Arr(E1, 70, 16), Arr(W1, 230, 16)))
+SOFTMAX_EXP = pair((E0, 0), (W0, 140), 64)                       # vectors 0..3 and 4..7 of every head
 
 
 def rows(a):
@@ -218,8 +218,8 @@ def exponentials():
     """exp(score - largest visible score) of every head; positions after the current one give zero."""
     st, F = Stage("exponentials"), Fixed
     maps(st)
-    s, seen, moved = Arr(RESULT, 0, 128), SOFTMAX_EXP, pair((W1, 0), (E2, 140), 64)
-    peak, (top, tmp) = Arr(E1, 100, 16), SOFTMAX_ROWS
+    s, seen, moved = Arr(RESULT, 0, 128), SOFTMAX_EXP, pair((E1, 0), (W2, 140), 64)
+    peak, (top, tmp) = Arr(W1, 100, 16), SOFTMAX_ROWS
     for i, a in enumerate(seen):
         vop(st, "min.f32", a, s.ref(8 * i, (2, 4), (1, 2), (16, 8)), F.mask[i].ref(0, (1, 4), (0, 16)))
     tree(st, "max.f32", top, seen, 16, [pair(*x) for x in SOFTMAX_TEMPS])
@@ -236,7 +236,7 @@ def softmax():
     st = Stage("softmax")
     maps(st)
     seen, (top, tmp) = SOFTMAX_EXP, SOFTMAX_ROWS
-    total, rs, inv, share = Arr(W1, 90, 16), Arr(E2, 230, 16), Arr(W1, 110, 16), pair((E1, 0), (E2, 140), 64)
+    total, rs, inv, share = Arr(E1, 90, 16), Arr(W2, 230, 16), Arr(E1, 110, 16), pair((W1, 0), (W2, 140), 64)
     tree(st, "add.f32", top, seen, 16, [pair(*x) for x in SOFTMAX_TEMPS])
     across(st, "add", "f32", total, top, tmp)
     vop(st, "rsqrt.f32", rs, total)
@@ -260,7 +260,7 @@ def attention():
 def join():
     """Lanes 0..15 of a pair come from its first accumulator, lanes 16..31 from its second."""
     st, F = Stage("join"), Fixed
-    y, first, both, low = Arr(RESULT, 0, 16), Arr(W2, 0, 8), Arr(W1, 10, 8), F.heads32.ref(0, (0, 8))
+    y, first, both, low = Arr(RESULT, 0, 16), Arr(E2, 0, 8), Arr(E1, 10, 8), F.heads32.ref(0, (0, 8))
     vop(st, "mask.f32", first, y.ref(0, (2, 8)), low)
     vop(st, "select.f32", both, first, y.ref(1, (2, 8)), low)
     vop(st, "convert.f32.f16", Arr(INPUT, 0, 8), both)
@@ -277,10 +277,10 @@ def dense(name, groups, cols, offset):
 def norm(name, offset):
     """x += result + bias, then the layer norm that follows."""
     st, F = Stage(name), Fixed
-    b, gain, bias = Arr(W0, 40, 8), Arr(E0, 50, 8), Arr(E2, 50, 8)
+    b, gain, bias = Arr(E0, 40, 8), Arr(W0, 50, 8), Arr(W2, 50, 8)
     maps(st)
     receive(st, [b, gain, bias], desc(PARAMS + offset, (96, 1), layer=PER_LAYER_PARAMS))
-    t = Arr(W2, 40, 8)
+    t = Arr(E2, 40, 8)
     vop(st, "add.f32", t, Arr(RESULT, 0, 8), b)
     for i, x in enumerate(F.x):
         vop(st, "add.f32", x, x, t.part(4 * i, 4))
@@ -291,12 +291,12 @@ def norm(name, offset):
 def gelu():
     """The tanh form: h * (tanh(root * (h * (cube * h^2 + 1))) + 1) / 2."""
     st, F, n = Stage("gelu"), Fixed, 32
-    b, h = Arr(W0, 40, n), Arr(W2, 40, n)
+    b, h = Arr(E0, 40, n), Arr(E2, 40, n)
     all_ = lambda c: c.ref(0, (0, n))
     receive(st, [b], desc(PARAMS + 96, (n * 4, 1), layer=PER_LAYER_PARAMS))
     vop(st, "add.f32", h, Arr(RESULT, 0, n), b)
-    e0, e2, w1 = Arr(E0, 140, n), Arr(E2, 140, n), Arr(W1, 40, n)
-    e0b, e2b, w1b = Arr(E0, 180, n), Arr(E2, 180, n), Arr(W1, 80, n)
+    e0, e2, w1 = Arr(W0, 140, n), Arr(W2, 140, n), Arr(E1, 40, n)
+    e0b, e2b, w1b = Arr(W0, 180, n), Arr(W2, 180, n), Arr(E1, 80, n)
     vop(st, "mul.f32", e2, h, h)
     vop(st, "mul.f32", e0, e2, all_(F.cube))
     vop(st, "add.f32", w1, e0, all_(F.one))
@@ -327,16 +327,16 @@ def pick():
     """The token of the largest logit; the lowest number wins a tie. The host reads its two bytes in lane 0."""
     st, F = Stage("pick"), Fixed
     maps(st)
-    tmp = Arr(E2, 20, 1), Arr(W1, 20, 1), Arr(E1, 20, 1)
-    peak, equal, group = Arr(W2, 20, 1), Arr(W1, 24, 1), Arr(W0, 24, 1)
+    tmp = Arr(W2, 20, 1), Arr(E1, 20, 1), Arr(W1, 20, 1)
+    peak, equal, group = Arr(E2, 20, 1), Arr(E1, 24, 1), Arr(E0, 24, 1)
     across(st, "max", "f32", peak, BEST, tmp)
     vop(st, "cmp.eq.f32", equal, BEST, peak)
     vop(st, "convert.u16.i32", group, GROUP.planes(2, 3))
-    first, token, valid = Arr(E0, 24, 1), Arr(E2, 24, 1), Arr(E0, 25, 1)
+    first, token, valid = Arr(W0, 24, 1), Arr(W2, 24, 1), Arr(W0, 25, 1)
     vop(st, "mul.i32", first, group, F.scale)
     vop(st, "add.i32", token, first, F.lane)
     vop(st, "select.i32", valid, token, F.top, equal)
-    out = Arr(W0, 26, 1)
+    out = Arr(E0, 26, 1)
     across(st, "min", "i32", out, valid, tmp)
     send(st, out.planes(0, 1), None)
     return st
