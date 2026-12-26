@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// The matrix unit: f16 weights from streams, one 32-lane dot-product engine, and accumulators in f32.
+//
+// Installs are read late, with stream register ports that nothing else needs: `iw_pending` asks for one pair of planes, which is
+// one row. An install that follows a product begins a new matrix in the next of sixteen weight buffers, so the matrix in use is
+// never touched. The engine computes 32 rows per product, one per clock, and starts a product when its weights and its operand are
+// there. An accumulate reads the product of the newest ABC that has committed; the issue stage waits until that product's first
+// row is out, and both run at one row per clock.
+
+module tang_mxm (
+    input  logic         clk,
+    input  logic         reset,
+    input  logic         advance,                        // an architectural cycle ends
+    // installs
+    input  logic         iw_push,
+    input  logic [14:0]  iw_group,                       // the first pair of planes
+    output logic         iw_room,
+    output logic         iw_overdue,                     // the cycle must not end before an install has been read
+    output logic         iw_pending,
+    output logic [14:0]  iw_read,                        // the pair to read
+    input  logic         iw_take,
+    // products
+    input  logic         abc_push,
+    output logic         abc_room,
+    input  logic         w_valid,                        // `pair` holds a row of weights: five clocks after iw_take
+    input  logic         x_valid,                        // `pair` holds an operand: five clocks after abc_push
+    input  logic [1:0][255:0] pair,
+    // accumulates
+    output logic         acc_ready,
+    input  logic         acc_push,
+    input  logic         acc_add,                        // accumulate, else replace
+    input  logic         acc_index,
+    output logic         acc_valid,                      // lane k in clock 13 + k after acc_push
+    output logic [4:0]   acc_lane,
+    output logic [31:0]  acc_value,
+    output logic         idle
+);
+`include "tang.svh"
+    // -- installs: {group, buffer, first row}
+    logic [23:0] iw_fifo[4];
+    logic [2:0] iw_wp, iw_rp;
+    logic [2:0] row;                                                         // the pair of the install at the head
+    logic [3:0] age;                                                         // cycles since the install at the head
+    logic [3:0] buffer;
+    logic fresh;                                                             // the next install begins a matrix
+    logic [5:0] rows;                                                        // rows of the current matrix
+    logic [14:0] head_group;
+    logic [3:0] head_buffer;
+    logic [1:0] head_row;
+    assign {head_group, head_buffer, head_row} = iw_fifo[iw_rp[1:0]][20:0];
+    logic [2:0] iw_fill;
+    assign iw_fill = iw_wp - iw_rp;
+    assign iw_room = iw_fill < 2;
+    assign iw_pending = iw_fill != 0;
+    assign iw_overdue = iw_fill > 1 | (iw_pending & age >= 12);
+    assign iw_read = {head_group[14], head_group[13:9] + {1'b0, row, 1'b0}, head_group[8:0]};
+    logic [3:0] w_buffer;
+    logic [4:0] w_row;
+    delay #(.W(9), .N(5)) u_w (.clk, .d({head_buffer, head_row, row}), .q({w_buffer, w_row}));
+    logic iw_last, w_last;
+    assign iw_last = iw_take & row == 7;
+    delay #(.W(1), .N(6)) u_last (.clk, .d(iw_last & !reset), .q(w_last));
+
+    // -- products: {buffer, rows, installs that must be complete}
+    logic [12:0] job_fifo[4];
+    logic [2:0] job_wp, job_rp, x_wp;
+    logic [2:0] installs, installed;                                         // counters, modulo 8
+    logic [3:0] job_buffer;
+    logic [5:0] job_rows;
+    logic [2:0] job_installs, beyond;                                        // beyond: installs complete since
+    assign {job_buffer, job_rows, job_installs} = job_fifo[job_rp[1:0]];
+    logic run, start;
+    logic [4:0] r;
+    logic [1:0] id;                                                          // of the product in the engine
+    logic [3:0] e_buffer;
+    logic [5:0] e_rows;
+    assign abc_room = job_wp - job_rp < 3'd3;
+    assign beyond = installed - job_installs;
+    assign start = job_rp != x_wp & !beyond[2] & (!run | r == 31);
+    logic [2:0] job_fill;
+    assign job_fill = job_wp - job_rp;
+
+    logic [3:0] ready;                                                       // the product's first row is out
+    logic [22:0] commits;                                                    // ABCs of the last cycles, newest first
+    logic abc_now;
+    logic [1:0] newest;                                                      // the product of the newest ABC that has committed
+    assign acc_ready = ready[newest] & (!a_run | a_row == 31);
+    logic done0;
+    logic a_run;
+    logic [4:0] a_row;
+    logic [1:0] done_id;
+    always_ff @(posedge clk) begin
+        if (iw_push) begin
+            iw_fifo[iw_wp[1:0]] <= {3'b0, iw_group, fresh ? buffer + 4'd1 : buffer, fresh ? 2'd0 : rows[4:3]};
+            iw_wp <= iw_wp + 3'd1;
+            if (fresh) buffer <= buffer + 4'd1;
+            rows <= fresh ? 6'd8 : rows + 6'd8;
+            fresh <= 1'b0;
+            installs <= installs + 3'd1;
+        end
+        if (iw_take) row <= row + 3'd1;
+        if (iw_last) iw_rp <= iw_rp + 3'd1;
+        if (w_last) installed <= installed + 3'd1;
+        if (iw_fill == 0 | iw_last) age <= '0;
+        else if (advance & !(&age)) age <= age + 4'd1;
+
+        if (abc_push) begin
+            job_fifo[job_wp[1:0]] <= {buffer, rows, installs};
+            job_wp <= job_wp + 3'd1;
+            fresh <= 1'b1;
+            ready[job_wp[1:0]] <= 1'b0;
+        end
+        if (x_valid) x_wp <= x_wp + 3'd1;
+        if (start) begin
+            job_rp <= job_rp + 3'd1;
+            id <= job_rp[1:0];
+            e_buffer <= job_buffer;
+            e_rows <= job_rows;
+            run <= 1'b1;
+            r <= '0;
+        end else if (run) begin
+            r <= r + 5'd1;
+            if (r == 31) run <= 1'b0;
+        end
+        if (done0) ready[done_id] <= 1'b1;
+        abc_now <= (abc_now | abc_push) & !advance;
+        if (advance) begin
+            commits <= {commits[21:0], abc_now | abc_push};
+            if (commits[22]) newest <= newest + 2'd1;
+        end
+        if (reset) begin
+            iw_wp <= '0;
+            iw_rp <= '0;
+            row <= '0;
+            fresh <= 1'b1;
+            rows <= '0;
+            installs <= '0;
+            installed <= '0;
+            job_wp <= '0;
+            job_rp <= '0;
+            x_wp <= '0;
+            run <= 1'b0;
+            ready <= '0;
+            commits <= '0;
+            abc_now <= 1'b0;
+            newest <= 2'd3;                                                  // no ABC yet: never ready
+        end
+    end
+
+    // -- operands: read when the product starts, so that they are at the engine with its first row
+    logic [511:0] operands[4];
+    logic [511:0] x1, x;
+    logic start1, start2;
+    always_ff @(posedge clk) begin
+        if (x_valid) operands[x_wp[1:0]] <= pair;
+        if (start) x1 <= operands[job_rp[1:0]];
+        start1 <= start;
+        start2 <= start1;
+        if (start2) x <= x1;
+    end
+
+    // -- weights, and the engine: row r, asked for in clock 1 + r after `start`, enters in clock 3 + r and is done in clock 17 + r
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [511:0] weights[512];
+    logic [511:0] w1, w;
+    always_ff @(posedge clk) begin
+        if (w_valid) weights[{w_buffer, w_row}] <= pair;
+        w1 <= weights[{e_buffer, r}];
+        w <= w1;
+    end
+    logic [31:0][15:0] we, xe;
+    for (genvar l = 0; l < 32; l++) begin : g_element
+        assign we[l] = {w[256+8*l+:8], w[8*l+:8]};
+        assign xe[l] = {x[256+8*l+:8], x[8*l+:8]};
+    end
+    logic [31:0] product;
+    mxm_dot u_dot (.clk, .w(we), .x(xe), .r(product));
+    logic p_valid, p_none;
+    logic [6:0] p_at;
+    delay #(.W(1), .N(16)) u_valid (.clk, .d(run & !reset), .q(p_valid));
+    delay #(.W(8), .N(16)) u_at (.clk, .d({{1'b0, r} >= e_rows, id, r}), .q({p_none, p_at}));
+    assign done0 = p_valid & p_at[4:0] == 0;
+    assign done_id = p_at[6:5];
+
+    // -- accumulate: row k is read in clock 1 + k after acc_push, added from clock 4 + k and written in clock 13 + k
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] products[512];
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] sums[512];
+    logic a_add;
+    logic a_index;
+    logic [1:0] a_id;
+    logic [31:0] p1, p2, s1, s2, ax, ay;
+    logic add3;
+    always_ff @(posedge clk) begin
+        if (acc_push) begin
+            a_run <= 1'b1;
+            a_row <= '0;
+            a_id <= newest;
+            a_add <= acc_add;
+            a_index <= acc_index;
+        end else if (a_run) begin
+            a_row <= a_row + 5'd1;
+            if (a_row == 31) a_run <= 1'b0;
+        end
+        if (reset) a_run <= 1'b0;
+        if (p_valid) products[{2'b0, p_at}] <= p_none ? 32'd0 : product;
+        p1 <= products[{2'b0, a_id, a_row}];
+        p2 <= p1;
+        ax <= p2;
+        s1 <= sums[{3'b0, a_index, a_row}];
+        s2 <= s1;
+        ay <= add3 ? s2 : 32'h8000_0000;                                     // x + -0 is x
+        if (acc_valid) sums[{3'b0, acc_to, acc_lane}] <= acc_value;
+    end
+    delay #(.W(1), .N(2)) u_add (.clk, .d(a_add), .q(add3));
+    vxm_lane u_adder (.clk, .fn(6'd0), .t(4'd3), .d(4'd3), .x(ax), .y(ay), .m(32'd0), .r(acc_value));
+    logic acc_to;
+    delay #(.W(1), .N(12)) u_acc_valid (.clk, .d(a_run & !reset), .q(acc_valid));
+    delay #(.W(6), .N(12)) u_acc_lane (.clk, .d({a_index, a_row}), .q({acc_to, acc_lane}));
+
+    assign idle = iw_fill == 0 & installs == installed & job_fill == 0 & !run;
+endmodule

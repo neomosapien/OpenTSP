@@ -2,9 +2,7 @@
 // The events of one queue generator, in time order, as the issue stage sees them. Each entry waits `w` cycles after the one before.
 // `due` holds while the first entry is an event of the current cycle; `ok` says that the cycle may end once that event is taken.
 
-module event_head
-    import tang_pkg::*;
-#(
+module event_head #(
     parameter int W = 32,
     parameter int DEPTH = 16
 ) (
@@ -22,6 +20,7 @@ module event_head
     output logic         done,                           // no event will follow
     input  logic         advance                         // the cycle ends
 );
+`include "tang.svh"
     localparam int A = $clog2(DEPTH);
     logic [W+5:0] fifo[DEPTH];
     logic [A:0] wp, rp;
@@ -41,7 +40,7 @@ module event_head
     assign done = h_valid & h_kind == END;
     assign due = h_valid & h_kind == EVENT & zero;
     logic follow;                                        // the entry after the first may start waiting now
-    assign follow = n_valid & n_wait != 0;
+    assign follow = n_valid & (n_wait != 0 | n_kind == END);
     assign ok = h_valid & (h_kind == END | !zero | (follow & (h_kind == WAIT | take)));
 
     logic shift, pull;

@@ -22,8 +22,8 @@ FETCHES = ("head",)                                                             
 def build(scratch, top, *options):
     out = os.path.join(scratch, top)
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-O3", "--assert", "-Wall", "-Wno-UNUSEDSIGNAL", "-Wno-UNUSEDPARAM",
-                    "-Wno-DECLFILENAME", "-Wno-WIDTHEXPAND", "-Mdir", out, "--top-module", top, "-CFLAGS", f"-O2 -DUNIT=V{top}", "-o", top,
-                    *options, *(os.path.join(RTL, f) for f in ("tang_pkg.sv", "iq_store.sv", top + ".sv")), os.path.join(SIM, "queues.cpp")],
+                    "-Wno-DECLFILENAME", "-Wno-WIDTHEXPAND", f"-I{RTL}", "-Mdir", out, "--top-module", top, "-CFLAGS", f"-O2 -DUNIT=V{top}", "-o", top,
+                    *options, *(os.path.join(RTL, f) for f in ("iq_store.sv", top + ".sv")), os.path.join(SIM, "queues.cpp")],
                    check=True, capture_output=True)
     return os.path.join(out, top)
 
@@ -51,7 +51,7 @@ class Rtl(unittest.TestCase):
         cls.stages = [tinystories.boot(distinct)[0]] + distinct
 
     def test_constants_follow_the_profile(self):
-        with open(os.path.join(RTL, "tang_pkg.sv")) as f:
+        with open(os.path.join(RTL, "tang.svh")) as f:
             got = {k: int(v) for k, v in re.findall(r"\b((?:D|GAP)_\w+) = (\d+)", f.read())}
         want = {"D_MEM": delay("read"), "D_VXM": delay("add.f32"), "D_FUNC": delay("exp.f32"), "D_SXM": delay("distribute"),
                 "D_CROSS": delay("shift"), "D_C2C": delay("pci_receive"), "D_ABC": delay("abc"), "D_ACC": delay("acc"),

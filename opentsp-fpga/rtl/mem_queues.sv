@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The queues of the six SRAM slices of one bank group (slice mod 4 = GROUP): their text becomes a stream of reads and writes in
+// The queues of the six SRAM slices of one bank group (slice mod 4): their text becomes a stream of reads and writes in
 // time order, one per clock, ahead of the machine's own cycle counter.
 //
 // The decoder parses a reference and its loop records into a descriptor for the path (slice, read or write). Every path has one
@@ -9,11 +9,7 @@
 // Supported: Read, Write, Countdown, Step, StreamStep, Iterations and NOP, one instruction per parcel. As everywhere in the
 // prototype, a program must dispatch at the cycles its text names: a reference that would wait for its path is not modelled.
 
-module mem_queues
-    import tang_pkg::*;
-#(
-    parameter logic [1:0] GROUP = 0
-) (
+module mem_queues (
     input  logic        clk,
     input  logic        reset,
     input  logic        restart,
@@ -29,6 +25,7 @@ module mem_queues
     input  logic        out_ready,
     output logic        error
 );
+`include "tang.svh"
     localparam int NQ = 6, NP = 12;                                          // path = {slice, write}
 
     // -- the text

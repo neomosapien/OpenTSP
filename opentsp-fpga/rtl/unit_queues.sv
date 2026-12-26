@@ -3,14 +3,12 @@
 // ahead of the machine's own cycle counter.
 //
 // The decoder turns an instruction, or a Repeat of the last one, into a run: `left` issues, `gap` cycles apart. Every queue has
-// one active run and one waiting run. Text that an Ifetch brings may be used D_FETCH + 1 cycles after the Ifetch; when a queue has
-// nothing else to do, local time stops there until the text is in.
+// one active run and one waiting run. Text that an Ifetch brings may be used D_FETCH + 1 cycles after the Ifetch: local time stops
+// there until the text is in.
 //
 // Supported: NOP, Repeat, Ifetch and the unit's own instructions, one instruction per parcel.
 
-module unit_queues
-    import tang_pkg::*;
-#(
+module unit_queues #(
     parameter int NQ = 16,
     parameter int QB = $clog2(NQ)
 ) (
@@ -24,8 +22,7 @@ module unit_queues
     input  logic          text_valid,
     input  logic [QB-1:0] text_queue,
     input  logic [31:0]   text_unit,
-    input  logic          text_last,                     // with the last unit slot of a fetch, padding or not
-    input  logic          text_end,
+    input  logic          text_end,                      // with the last unit of a fetch, padding or not
     // one entry per clock: kind, cycles since the entry before, and for an instruction: cycle, queue, the 64-bit word (one unit: high)
     output logic          out_valid,
     output logic [1:0]    out_kind,
@@ -34,6 +31,7 @@ module unit_queues
     input  logic          out_ready,
     output logic          error
 );
+`include "tang.svh"
     // -- the text
     logic open, u_valid, none_left, take;
     logic [QB-1:0] open_q, q;
@@ -47,14 +45,15 @@ module unit_queues
     logic [NQ-1:0] active, waiting, side, burst, due;                        // burst: the run issues every cycle
     logic [NQ-1:0][T-1:0] at, w_at;                                          // cycle of the next issue; of the waiting run's first
     logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4
-    logic [NQ-1:0] fetching, limited;                                        // text is on its way; w_at is the time limit for it
+    logic [NQ-1:0] fetch, w_fetch;                                           // the run is an Ifetch
+    logic [NQ-1:0] fetching;                                                 // text is on its way
+    logic [NQ-1:0][4:0] patience;                                            // cycles until it may be needed
 
     // -- the decoder
     logic [NQ-1:0][7:0] rd;
     logic [NQ-1:0] blocked;
     logic [NQ-1:0] want;
     logic [4*T-1:0] context_[1 << QB];                                       // last dispatch, NOPs, free from, last issue
-    logic [T-1:0] fetch_at[1 << QB];                                         // when fetched text may dispatch
     logic busy;
     logic [T-1:0] t_last, nops, t_free, t_issue;
     typedef enum logic [2:0] {READ, LOW, DISPATCH, EMIT, REPEAT1, REPEAT2, REPEAT3} state_t;
@@ -120,13 +119,14 @@ module unit_queues
     assign rest = due & ~(NQ'(issue) << q0);
     assign wait_next = issue & (single[q0] ? waiting[q0] : near[q0] & !burst[q0]);
     for (genvar i = 0; i < NQ; i++) begin : g_limit
-        assign limit[i] = limited[i] & w_at[i] == now1;                      // cycle now1 may need text that is still missing
+        assign limit[i] = fetching[i] & patience[i] == 0;                    // the next cycle may need text that is still missing
     end
     assign late = |limit;
     assign unknown = |(~active & waiting) | wait_next | hold | busy | any_want;
-    assign finished = !unknown & active == 0 & limited == 0 & fetching == 0 & !v1;
+    assign finished = !unknown & active == 0 & fetching == 0 & !v1;
     assign advance = running & rest == 0 & !unknown & !late & out_ready;
-    assign filler = running & since == 15 & !any_due & out_ready;
+    // a wait is announced when it gets long, and before a stop: what this generator waits for may need the machine to go on
+    assign filler = running & (since == 15 | (late & since != 0)) & !any_due & out_ready;
     assign closing = running & finished & !any_due & out_ready & !filler;
     logic v1;
     logic [T-1:0] t1;
@@ -153,10 +153,6 @@ module unit_queues
                     busy <= 1'b0;
                     context_[q] <= {t_last, nops, t_free, t_issue};
                     blocked[q] <= stuck;
-                    if (none_left & fetching[q] & !waiting[q]) begin
-                        limited[q] <= 1'b1;
-                        w_at[q] <= fetch_at[q];
-                    end
                 end
             LOW:
                 if (take) begin
@@ -193,10 +189,9 @@ module unit_queues
             end
         endcase
         if (take) rd[q] <= rd[q] + 8'd1;
-        if (text_end) fetching[text_queue] <= 1'b0;
         if (emit) begin
             waiting[q] <= 1'b1;
-            limited[q] <= 1'b0;
+            w_fetch[q] <= state == EMIT & is_fetch;
             if (state == EMIT) begin
                 words[{q, !side[q]}] <= {high, low};
                 counts[{q, !side[q]}] <= {12'd1, 5'd1};
@@ -204,10 +199,6 @@ module unit_queues
                 w_single[q] <= 1'b1;
                 w_near[q] <= 1'b0;
                 w_burst[q] <= 1'b0;
-                if (is_fetch) begin
-                    fetching[q] <= 1'b1;
-                    fetch_at[q] <= c + T'(D_FETCH + 1);
-                end
             end else begin
                 words[{q, !side[q]}] <= words[{q, side[q]}];                 // the last instruction is in the other place
                 counts[{q, !side[q]}] <= {r_n, r_gap};
@@ -227,6 +218,7 @@ module unit_queues
                 at[i] <= w_at[i];
                 single[i] <= w_single[i];
                 near[i] <= w_near[i];
+                fetch[i] <= w_fetch[i];
                 burst[i] <= 1'b0;
             end
         if (issue) begin
@@ -238,6 +230,13 @@ module unit_queues
             end
         end
         if (v1) at[q1] <= t1 + T'(count1[4:0]);
+        for (int i = 0; i < NQ; i++) if (advance) patience[i] <= patience[i] - 5'd1;
+        if (issue & fetch[q0]) begin
+            fetching[q0] <= 1'b1;
+            patience[q0] <= 5'(D_FETCH) - 5'(advance);
+            if (fetching[q0]) error <= 1'b1;                                         // one fetch at a time
+        end
+        if (text_end) fetching[text_queue] <= 1'b0;
 
         if (reset | restart) begin
             busy <= 1'b0;
@@ -246,7 +245,6 @@ module unit_queues
             blocked <= '0;
             active <= '0;
             waiting <= '0;
-            limited <= '0;
             fetching <= '0;
             error <= 1'b0;
             for (int i = 0; i < 1 << QB; i++) context_[i] <= {{T{1'b1}}, {T{1'b0}}, {T{1'b0}}, {T{1'b1}}};
