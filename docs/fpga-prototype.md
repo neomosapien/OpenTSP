@@ -350,15 +350,15 @@ The open-source packer counts 100 K LUTs for the prototype alone, because it use
 | Unit | MHz |
 |---|---:|
 | Issue stage with decoders and event FIFOs | 105 |
-| Queue generator, matrix and SXM units | 106 |
-| Queue generator, SRAM slices | 109 |
-| Queue generator, VXM | 118 |
-| DMA engine, sequencer, UART | 136 |
+| Queue generator, SRAM slices | 107 |
+| Queue generator, VXM | 109 |
+| Queue generator, matrix and SXM units | 121 |
+| DMA engine, sequencer, UART | 128 |
+| MXM with accumulators | 141 |
 | Transcendental unit | 152 |
-| MXM with accumulators | 153 |
 | VXM lane | 156 |
+| SXM | 197 |
 | Stream registers and SRAM | 245 |
-| SXM | 267 |
 
 The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above; two reduced versions gave no usable placement either), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
@@ -376,6 +376,7 @@ If the design does not reach its clock, the reserve is a **lower core clock** fo
 | Core | SRAM after each of the program's stages, with and without gaps in the ingress data | ISS dump, bit for bit | Passes |
 | Random programs | SRAM after each stage of [random programs](../opentsp-fpga/tests/test_random.py): every supported vector operation in every type, all conversions, chained operands, loop nests, maps, shifts, matrix products and host transfers | ISS dump, bit for bit | Passes |
 | Corner programs | SRAM after each stage of [legal programs](../opentsp-fpga/tests/test_corners.py) that fill the core's counters: many products in flight, installs that overtake them, waits of more than 2^17 and 2^19 cycles, and state that a restart must clear | ISS dump, bit for bit | Passes |
+| Story | 40 tokens after "Once upon a time" on the simulated board, through the host tool: 83.2 M clocks for 43 positions, memory at 75% | ISS tokens | Equal |
 | Gowin primitives | The same core and unit checks on the cells that the board build instantiates | As above | Passes, with stand-in cells |
 | Stream word reuse | No result replaces a word that still has a reader, for any delay | Checker in the simulated core | Passes |
 | Board logic | Prompt to tokens over the serial line, for several memory speeds; also through `board/top.sv` | ISS tokens | Passes |
@@ -385,6 +386,7 @@ Most levels also have an adverse control that must be caught: an injected wrong 
 
 **What these checks do not cover:**
 
+- **The chip's layout.** The simulated board executes the RTL clock by clock. It knows nothing of where logic sits, of wire delays or of the clock frequency; section 9 is the only evidence on those.
 - **Every program.** Random programs reach about 900 combinations of operation, type and chaining, but not all timings. They found one error that the TinyStories program does not trigger: two different transcendental functions could overlap when a lane operation was issued between them. A review of the RTL then found five more that random programs had missed, now the corner programs. The core is compared only at stage ends, not in every cycle.
 - **Conformance.** The vectors of [platform.md §7.1](../opentsp-arch-spec/docs/platform.md#71-rtl-conformance) have not been run on it.
 - **Vendor models.** The Gowin cells, PLL and DDR3 controller are stand-ins written for this project.
