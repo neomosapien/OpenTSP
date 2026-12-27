@@ -196,6 +196,7 @@ module tang_core (
     logic fold_done, folded, func_busy;
     logic [1:0] func_last;
     logic [2:0] serial_out;                                                  // results on their way to the serial register
+    logic serial_none, serial_room;                                          // it is zero, below three
     logic serial_acc;                                                        // they come from the accumulators
     logic v_fits, v_start, v_take, fold_out;
     assign v_free = v_wait == 0;
@@ -208,9 +209,9 @@ module tang_core (
                     2'd1: v_fits = !turn_v[W_EXP] & !turn_s[W_EXP] & clear_at(slot, vd_banks, W_EXP);
                     default: v_fits = !turn_v[W_RSQRT] & !turn_s[W_RSQRT] & clear_at(slot, vd_banks, W_RSQRT);
                 endcase
-                v_fits = v_fits & (serial_out == 0 | (!serial_acc & serial_out < 3 & (func_last == v_fn[1:0])));
+                v_fits = v_fits & (serial_none | (!serial_acc & serial_room & (func_last == v_fn[1:0])));
             end
-            REDUCE: v_fits = serial_out == 0;
+            REDUCE: v_fits = serial_none;
             default: v_fits = 1'b0;
         endcase
     end
@@ -289,22 +290,18 @@ module tang_core (
     assign common_claim = x_writes ? ud_banks : rx_can ? cg_banks : 4'd0;
 
     // -- slice references
-    logic [3:0] m_put, m_get, m_asks_rd;
-    logic [3:0] put_claim;
+    logic [3:0] m_put, m_get, m_behind;                                      // behind: a lower one asks for the same bank and port
+    logic [3:0] put_claim, rd_used, wr_used;
+    assign rd_used = v_reads | x_banks;
+    assign wr_used = common_claim | common_taken;
     always_comb begin
-        logic [3:0] rd, wr;
-        rd = v_reads | x_banks;
-        wr = common_claim | common_taken;
         put_claim = '0;
         for (int g = 0; g < 4; g++) begin
-            m_put[g] = m_due[g] & m_write[g] & (m_banks[g] & rd) == 0;
-            m_get[g] = m_due[g] & !m_write[g] & (m_banks[g] & wr) == 0;
-            m_asks_rd[g] = m_due[g] & m_write[g];
-            if (m_asks_rd[g]) begin
-                rd = rd | m_banks[g];
-                put_claim = put_claim | m_banks[g];
-            end
-            if (m_due[g] & !m_write[g]) wr = wr | m_banks[g];
+            m_behind[g] = 1'b0;
+            for (int j = 0; j < g; j++) m_behind[g] = m_behind[g] | (m_due[j] & m_write[j] == m_write[g] & m_bank[j] == m_bank[g]);
+            m_put[g] = m_due[g] & m_write[g] & !m_behind[g] & !rd_used[m_bank[g]];
+            m_get[g] = m_due[g] & !m_write[g] & !m_behind[g] & !wr_used[m_bank[g]];
+            if (m_due[g] & m_write[g]) put_claim = put_claim | m_banks[g];
         end
     end
     assign iw_banks = banks(iw_group);
@@ -315,7 +312,7 @@ module tang_core (
     logic iw_push, acc_push;
     assign iw_push = u_due & u_kind == U_IWS & iw_room;
     assign acc_push = u_due & u_kind == U_ACC & acc_ready & !turn_v[W_ACC] & !turn_s[W_ACC] & clear_at(slot, 4'b1111, W_ACC)
-                      & (serial_out == 0 | (serial_acc & serial_out < 3)) & !(v_can & v_kind != LANES) & !(v_open & v_kind == REDUCE);
+                      & (serial_none | (serial_acc & serial_room)) & !(v_can & v_kind != LANES) & !(v_open & v_kind == REDUCE);
 
     // -- the end of a cycle
     logic busy, all_done, running;
@@ -327,6 +324,8 @@ module tang_core (
 
     logic v_starts_serial;
     assign v_starts_serial = v_start & v_kind == FUNC;
+    logic serial_more;
+    assign serial_more = v_starts_serial | acc_push | fold_out;
     logic mxm_idle;
     always_ff @(posedge clk) begin
         v_wait <= v_start ? (v_kind == LANES ? 6'd3 : v_kind == FUNC ? 6'd31 : 6'd63) : v_free ? 6'd0 : v_wait - 6'd1;
@@ -367,7 +366,9 @@ module tang_core (
         if (v_start & v_kind == FUNC) turn_s[(v_fn[1:0] == 0 ? W_TANH : v_fn[1:0] == 1 ? W_EXP : W_RSQRT)-1] <= 1'b1;
         if (fold_out) turn_s[W_FOLD-1] <= 1'b1;
         if (acc_push) turn_s[W_ACC-1] <= 1'b1;
-        serial_out <= serial_out + 3'(v_starts_serial | acc_push | fold_out) - 3'(turn_s[0]);
+        serial_out <= serial_out + 3'(serial_more) - 3'(turn_s[0]);
+        serial_none <= !serial_more & serial_out == 3'(turn_s[0]);
+        serial_room <= serial_out < 3'd3 + 3'(turn_s[0]) - 3'(serial_more);
         if (v_starts_serial | acc_push) serial_acc <= acc_push;
 
         quiet <= all_done & !busy ? quiet + 5'd1 : '0;
@@ -387,6 +388,7 @@ module tang_core (
             turn_v <= '0;
             turn_s <= '0;
             serial_out <= '0;
+            {serial_none, serial_room} <= '1;
             quiet <= '0;
         end
         if (reset) begin
