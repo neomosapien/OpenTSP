@@ -331,15 +331,15 @@ Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distribute
 |---|---:|---:|---:|---:|
 | VXM, eight lanes | 28.3 K | 19.0 K | 0 | 32 |
 | Transcendental unit | 4.3 K | 9.9 K | 6 | 93 |
-| MXM and accumulators | 11.7 K | 13.0 K | 17 | 68 |
-| SXM | 1.9 K | 0.6 K | 0 | 0 |
+| MXM and accumulators | 11.9 K | 13.1 K | 18 | 68 |
+| SXM | 2.0 K | 0.6 K | 0 | 0 |
 | Stream registers and SRAM | 4.6 K | 8.7 K | 156 | 0 |
-| Queue generators | 37.1 K | 11.3 K | 44 | 0 |
+| Queue generators | 37.3 K | 11.3 K | 44 | 0 |
 | Issue stage, ingress and egress | 3.8 K | 5.0 K | 16 | 0 |
-| DMA engine, sequencer, UART | 4.6 K | 4.3 K | 2 | 4 |
-| **Prototype** | **96 K** | **72 K** | **241** | **197** |
+| DMA engine, sequencer, UART | 5.0 K | 4.3 K | 2 | 4 |
+| **Prototype** | **97 K** | **72 K** | **242** | **197** |
 | DDR3 controller (S) | 3.4 K | 5.8 K | 24 | 0 |
-| **Total** | **100 K (72%)** | **77 K (56%)** | **265 (78%)** | **197 of 298 (66%)** |
+| **Total** | **100 K (72%)** | **77 K (56%)** | **266 (78%)** | **197 of 298 (66%)** |
 
 The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 75% with the controller. Gowin's own synthesis will differ.
 
