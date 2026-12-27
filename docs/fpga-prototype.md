@@ -12,7 +12,7 @@ The target is a Sipeed Tang Mega 138K Pro Dock (`GW5AST-LV138FPG676AC1/I0`) runn
 - **Latencies come from the floorplan.** Every `d_func` in the profile is a count of pipeline stages in that layout (section 6.4).
 - **The program is exact (M).** It runs on the ISS without diagnostics and matches an independent NumPy model bit for bit (section 8.1).
 - **The RTL is exact on this program (M).** After every stage its SRAM equals the simulator's, and the complete board logic turns a prompt into the same tokens over its serial line (section 10).
-- **Speed:** 1.90 M clocks per generated token and 0.88 M per prompt token in simulation (M). At 100 MHz that is 53 and 114 tokens/s (E, because the clock rate is not confirmed).
+- **Speed:** 2.0 M clocks per generated token and 0.93 M per prompt token in simulation, with memory at 75% of its peak (M). At 100 MHz that is 50 and 107 tokens/s (E, because neither the clock rate nor the memory efficiency is confirmed).
 - **Size:** about 76% of LUTs, 78% of block RAM and 66% of DSPs, including the DDR3 controller (M, open-source synthesis).
 
 Section 12 lists the decisions that need review.
@@ -180,7 +180,7 @@ The stream registers do not fit as flip-flops. Two rows of 32 streams, 45 positi
 
 They are held in block RAM instead. A value written at gap *g* in cycle *c* is visible at gap *G* in cycle *t* when *G − t = g − c*. That difference, the diagonal, is constant while the value flows, so a value never has to move. There are 4,096 slots of {row, stream, diagonal mod 64}, in four banks.
 
-**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring that to 1.04 (M):
+**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring the schedule's own demand to 1.04 (M). The built core reaches 1.27, because an operation also waits for its fixed register stages:
 
 1. **Rotated banks:** bank = (stream + diagonal) mod 4. Consecutive vectors on one stream then use different banks.
 2. **Late matrix reads:** `LW`, `IW` and `ABC` read their operands with leftover ports, up to 14 cycles late. This is safe because nothing writes downstream of the matrix unit, so a slot is not reused for at least 21 cycles.
@@ -201,11 +201,11 @@ Each timing row is the number of register stages between a stream read and the s
 |---|---:|---|
 | `mem` | 10 | Stream read 4, so that a `Write` lands before the next `Read`; SRAM 2; band to band 2; write port 2 |
 | `vxm` | 24 | Stream read 4, operand select and rotation 4, arithmetic 9, four beats 3, write port 2, margin 2 |
-| `Exp`, `Log`, `TanH`, `RSqrt` | 60 | One shared unit: 32 lanes in turn, 16 stages of arithmetic, two trips across the die |
+| `Exp`, `Log`, `TanH`, `RSqrt` | 60 | One shared unit of up to 47 stages; the lanes follow each other, one per clock |
 | `mxm_lw`, `mxm_iw` | 14 | Late operand reads and the weight RAM write |
 | `mxm_abc` | 24 | First row through multiplier, alignment, adder tree and rounding; `ACC` consumes later rows as they appear |
 | `mxm_acc` | 46 | 32 rows at one per clock, adder 5, return to the tiles 4 |
-| `sxm` / `sxm_cross` | 16 / 12 | Byte bus 3, select 2; the transposer adds four clocks in and out |
+| `sxm` / `sxm_cross` | 16 / 12 | Crossbar in four beats, map lookup, trips to the center and back |
 | `c2c` | 2 | Ingress data waits in a register next to the stream registers |
 | `icu.fetch_latency` | 28 | Return of fetched text to the front end and through the decoder |
 
@@ -299,7 +299,10 @@ The complete board logic, with its DMA engine and a memory that accepts a comman
 
 | Memory efficiency | Clocks per generated token | Clocks per prompt token | At 100 MHz |
 |---:|---:|---:|---|
-@@SPEED@@
+| 100% | 1,899 K | 879 K | 53 and 114 tokens/s |
+| 85% | 1,901 K | 881 K | 53 and 114 tokens/s |
+| 75% | 2,006 K | 931 K | 50 and 107 tokens/s |
+| 60% | 2,423 K | 1,081 K | 41 and 93 tokens/s |
 
 The clock rate and the DDR efficiency are assumptions that only the board can confirm. The first token also needs the prompt's time, and booting takes under a thousand clocks.
 
@@ -339,9 +342,7 @@ Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distribute
 
 The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 76% with the controller. Gowin's own synthesis will differ.
 
-@@TIMING@@
-
-**Timing.** The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). The full skeleton, pinned to the floorplan, routed completely at 108 MHz (M, one seed). Its slowest path is a leading-zero count and shift inside the VXM adder, 4.2 ns of logic and 5.0 ns of routing, so the real adder splits that stage. The skeleton has real datapath widths but stand-in control, and the flow's timing model is approximate, so 100 MHz still needs a Gowin build. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
+**Timing.** The clock of the complete design is not known yet. Two earlier results exist. The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). A skeleton of the datapath, pinned to the floorplan, routed completely at 108 MHz (M, one seed). Its slowest path is a leading-zero count and shift inside the VXM adder, 4.2 ns of logic and 5.0 ns of routing, so the real adder splits that stage. That skeleton has real datapath widths but stand-in control, and the flow's timing model is approximate, so 100 MHz still needs a Gowin build. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
 
 If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
 
@@ -371,7 +372,7 @@ Most levels also have an adverse control that must be caught: an injected wrong 
 ## 11. Scope and known deviations
 
 - **Not claimed as 0.1 conforming.** ECC and the `fault` diagnostics are not implemented, although platform.md §7.1 requires them. This is an implementation of the instructions that the workload needs.
-- **Unsupported instructions** raise an error bit that the host can read, and the results of that run are void:
+- **Unsupported instructions.** Most raise an error bit that the host can read. Some are not detected, for example several instructions in one parcel, and no tool yet checks that a program stays within the supported set:
   - VXM: `Log`; f16 and i8 forms of the transcendental functions; superlane groups of four
   - SXM: `Transpose`, `Rotate`, `Select` and wide map loads
   - MXM: i8 and other types than f16 weights; planes other than 0; the separate load and install of weights; i32 accumulation
