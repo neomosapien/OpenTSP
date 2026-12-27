@@ -342,7 +342,24 @@ Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distribute
 
 The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 76% with the controller. Gowin's own synthesis will differ.
 
-**Timing.** The clock of the complete design is not known yet. Two earlier results exist. The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). A skeleton of the datapath, pinned to the floorplan, routed completely at 108 MHz (M, one seed). Its slowest path is a leading-zero count and shift inside the VXM adder, 4.2 ns of logic and 5.0 ns of routing, so the real adder splits that stage. That skeleton has real datapath widths but stand-in control, and the flow's timing model is approximate, so 100 MHz still needs a Gowin build. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
+**Timing.** Every unit was placed and routed by itself with the open-source tools, between registers (M, one seed):
+
+| Unit | MHz |
+|---|---:|
+| Issue stage with decoders and event FIFOs | 105 |
+| Queue generator, matrix and SXM units | 106 |
+| Queue generator, SRAM slices | 109 |
+| Queue generator, VXM | 118 |
+| DMA engine, sequencer, UART | 136 |
+| Transcendental unit | 152 |
+| MXM with accumulators | 153 |
+| VXM lane | 156 |
+| Stream registers and SRAM | 245 |
+| SXM | 267 |
+
+The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known yet, and the open-source timing model is approximate, so 100 MHz remains a target for a Gowin build.
+
+A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
 
 If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
 

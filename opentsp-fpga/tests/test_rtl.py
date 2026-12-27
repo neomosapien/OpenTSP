@@ -21,9 +21,9 @@ FETCHES = ("head",)                                                             
 
 def build(scratch, top, *options):
     out = os.path.join(scratch, top)
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-O3", "--assert", "-Wall", "-Wno-UNUSEDSIGNAL", "-Wno-UNUSEDPARAM",
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-O3", "--assert", "-Wall", "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL", "-Wno-UNUSEDPARAM",
                     "-Wno-DECLFILENAME", "-Wno-WIDTHEXPAND", f"-I{RTL}", "-Mdir", out, "--top-module", top, "-CFLAGS", f"-O2 -DUNIT=V{top}", "-o", top,
-                    *options, *(os.path.join(RTL, f) for f in ("iq_store.sv", top + ".sv")), os.path.join(SIM, "queues.cpp")],
+                    *options, *(os.path.join(RTL, f) for f in ("pick.sv", "iq_store.sv", top + ".sv")), os.path.join(SIM, "queues.cpp")],
                    check=True, capture_output=True)
     return os.path.join(out, top)
 
