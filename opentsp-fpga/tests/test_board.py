@@ -37,7 +37,7 @@ class Board(unittest.TestCase):
         cls.at = staticmethod(at)
         cls.tools = os.environ.get("TANG_RTL_BUILD") or at("rtl")
         if "TANG_RTL_BUILD" not in os.environ:
-            for kind in ("core", "board", "top"):
+            for kind in ("core", "cells", "board", "top"):
                 subprocess.run(["bash", os.path.join(HERE, "..", "sim", "build.sh"), cls.tools, kind], check=True)
         tinystories.build(random_checkpoint(), at("package"))
         image.main(at("package"))
@@ -53,13 +53,13 @@ class Board(unittest.TestCase):
     def tool(self, name):
         return os.path.join(self.tools, name)
 
-    def core(self, *options):
-        return run(self.tool("core"), self.at("program.txt"), self.at("package/ddr.bin"), *options, 1, *PROMPT)
+    def core(self, *options, tool="core"):
+        return run(self.tool(tool), self.at("program.txt"), self.at("package/ddr.bin"), *options, 1, *PROMPT)
 
     def test_core_matches_the_simulator_after_every_stage(self):
-        for gaps in ([], ["--gaps", 5]):
-            with self.subTest(gaps=gaps):
-                r = self.core("--check", self.at("dump"), *gaps)
+        for tool, gaps in (("core", []), ("core", ["--gaps", 5]), ("cells", [])):
+            with self.subTest(tool=tool, gaps=gaps):
+                r = self.core("--check", self.at("dump"), *gaps, tool=tool)
                 self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr)
                 self.assertIn("passed", r.stdout)
 

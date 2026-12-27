@@ -1,6 +1,6 @@
 # OpenTSP on the Tang Mega 138K Pro: design
 
-**Status: design for review.** The only implemented part is the profile, [`opentsp-fpga/config/tang138k.json`](../opentsp-fpga/config/tang138k.json). No RTL exists yet. Numbers are marked **M** (measured or checked while writing this), **S** (from a vendor or board source) or **E** (estimate). An E number is a target to verify, not a result.
+**Status: the RTL runs the whole model in simulation.** It has not been built with Gowin EDA or run on a board. Numbers are marked **M** (measured or checked in simulation or with open-source tools), **S** (from a vendor or board source) or **E** (estimate). An E number is a target to verify, not a result. The [build and bring-up guide](fpga-prototype-board.md) covers the steps that remain.
 
 ## 1. Summary
 
@@ -10,9 +10,10 @@ The target is a Sipeed Tang Mega 138K Pro Dock (`GW5AST-LV138FPG676AC1/I0`) runn
 - **DDR3 is outside the chip boundary.** It holds the weights and the KV cache. A board-level DMA engine moves them through the host interface that OpenTSP already defines: `PciReceive` in, `PciSend` out. No `Read` or `Write` ever reaches DDR.
 - **The microarchitecture follows the die.** The datapath is eight identical four-lane tiles, each as wide as the 12 block RAMs it needs per band. DDR logic sits on the left, where the DDR3 pins are (section 3).
 - **Latencies come from the floorplan.** Every `d_func` in the profile is a count of pipeline stages in that layout (section 6.4).
-- **The whole program runs on the ISS (M).** It generates TinyStories text with no diagnostics and matches an independent NumPy model bit for bit (section 8.1).
-- **Expected speed (E):** about 54 tokens/s generating and 128 tokens/s on the prompt at 100 MHz, counted on the real schedule.
-- **Expected size (E):** about 64% of LUTs, 83% of block RAM and 24% of DSPs. About half of the LUT figure is measured by synthesis.
+- **The program is exact (M).** It runs on the ISS without diagnostics and matches an independent NumPy model bit for bit (section 8.1).
+- **The RTL is exact on this program (M).** After every stage its SRAM equals the simulator's, and the complete board logic turns a prompt into the same tokens over its serial line (section 10).
+- **Speed:** 1.90 M clocks per generated token and 0.88 M per prompt token in simulation (M). At 100 MHz that is 53 and 114 tokens/s (E, because the clock rate is not confirmed).
+- **Size:** about 76% of LUTs, 78% of block RAM and 66% of DSPs, including the DDR3 controller (M, open-source synthesis).
 
 Section 12 lists the decisions that need review.
 
@@ -139,11 +140,13 @@ The host interface in [microarchitecture §14](../opentsp-arch-spec/docs/microar
 | Activations, attention scores, softmax and MLP temporaries | KV cache |
 | Constants and fetched program text | Queue images of the stages |
 
-**DDR timing variation stops at the ingress FIFO.** Three rules keep the program deterministic:
+**DDR timing variation stops at the ingress FIFO.** Three rules keep the results independent of it:
 
-1. A stage waits on a doorbell (`HostWait`) that the DMA engine rings once the FIFO is primed.
-2. The core is paced to consume at most 75% of peak DDR bandwidth, so refresh and row changes are absorbed by the FIFO. This rate must be confirmed on the board.
-3. If the FIFO ever runs empty, `PciReceive` reports `OTS-E-TIM-001` and the run fails visibly. The core never waits silently for DDR.
+1. Every transfer is known before the stage starts, so the DMA engine runs ahead and fills the FIFO.
+2. The core takes about 0.67 vectors per clock, two thirds of the DDR peak. Refresh and row changes are absorbed by the FIFO.
+3. If the FIFO runs empty when a `PciReceive` is due, the **architectural cycle is stretched**: all queues stop together until the vector arrives. The program sees the same cycles in the same order.
+
+So DDR can change how many clocks a run takes, never its results. A run at 40% DDR efficiency and 90 clocks of latency gives the same tokens (M). The ISS, which has no clocks, reports a late stream as `OTS-E-TIM-001`.
 
 ## 5. The `tang138k` profile
 
@@ -182,11 +185,11 @@ They are held in block RAM instead. A value written at gap *g* in cycle *c* is v
 1. **Rotated banks:** bank = (stream + diagonal) mod 4. Consecutive vectors on one stream then use different banks.
 2. **Late matrix reads:** `LW`, `IW` and `ABC` read their operands with leftover ports, up to 14 cycles late. This is safe because nothing writes downstream of the matrix unit, so a slot is not reused for at least 21 cycles.
 
-The 32 spare bits per word hold the writer's cycle and gap, which detects reads of missing or stale values.
+**A word must not be reused too early.** The RTL stores a result a fixed number of clocks after its instruction starts, for `ACC` up to 46 cycles before the architecture makes it visible. If the word's previous value still has a reader, a stretched cycle could corrupt it. The program places its slices so that this never happens, and the core's simulator stops at any program that breaks the rule ([`reuse_check.svh`](../opentsp-fpga/sim/reuse_check.svh)). The hardware does not check it.
 
 ### 6.3 Clocks per architectural cycle
 
-Sharing block RAM ports and arithmetic units means some architectural cycles take more than one FPGA clock. **The number of clocks depends only on the instructions scheduled in that cycle.** It does not depend on data values or on DDR. A program's run time in clocks is therefore fixed between host doorbells and can be computed in advance.
+Sharing block RAM ports and arithmetic units means some architectural cycles take more than one FPGA clock. The number depends on the instructions scheduled in and around that cycle, and on whether ingress data is there. It never depends on data values.
 
 The program generator uses this: it assigns streams to slices so that no bank is used twice in one cycle.
 
@@ -197,39 +200,46 @@ Each timing row is the number of register stages between a stream read and the s
 | Row | `d_func` | Main stages |
 |---|---:|---|
 | `mem` | 10 | Stream read 4, so that a `Write` lands before the next `Read`; SRAM 2; band to band 2; write port 2 |
-| `vxm` | 20 | Stream read 4, operand lane select 2, arithmetic 8, four lanes in turn 3, write port 2, margin 1 |
+| `vxm` | 24 | Stream read 4, operand select and rotation 4, arithmetic 9, four beats 3, write port 2, margin 2 |
 | `Exp`, `Log`, `TanH`, `RSqrt` | 60 | One shared unit: 32 lanes in turn, 16 stages of arithmetic, two trips across the die |
 | `mxm_lw`, `mxm_iw` | 14 | Late operand reads and the weight RAM write |
 | `mxm_abc` | 24 | First row through multiplier, alignment, adder tree and rounding; `ACC` consumes later rows as they appear |
 | `mxm_acc` | 46 | 32 rows at one per clock, adder 5, return to the tiles 4 |
 | `sxm` / `sxm_cross` | 16 / 12 | Byte bus 3, select 2; the transposer adds four clocks in and out |
 | `c2c` | 2 | Ingress data waits in a register next to the stream registers |
-| `icu.fetch_latency` | 16 | Return of fetched text to the front end |
+| `icu.fetch_latency` | 28 | Return of fetched text to the front end and through the decoder |
 
 ### 6.5 Front end
 
-- 81 queues share one IQ RAM. Each has wake timers compared with the current cycle in parallel, and a priority picker takes the ready ones.
-- MEM queues have three timers: next parcel, read loop and write loop.
-- Decoding runs ahead of execution, so the register stages to the tiles add no architectural latency.
-- Supported: parcels, NOP, Repeat, four-level address loops, Sync/Notify, Ifetch/IfetchM, SetVL, Config, SetSegment and the host instructions.
+- The 81 queues are divided among seven generators: four for the SRAM slices, and one each for the VXM, the matrix and SXM units, and the host link. Each keeps its queues' text in its own block RAM and works on one queue per clock.
+- A generator decodes ahead of time. It unrolls `Repeat` and four-level address loops, and puts each operation with its cycle into a small FIFO, in the order of the cycles.
+- One issue stage compares the heads of these FIFOs with the current cycle and starts everything that is due. After that an operation moves through fixed register stages, so the distance to the tiles adds no architectural latency.
+- A cycle that needs a port or unit twice takes another clock; all queues wait together.
+- Text loading continues while a stage runs: the next stage's queue images arrive before the current one ends.
+
+Section 11 lists the instructions that are not supported.
 
 ### 6.6 Compute units
 
 | Unit | Design | Rate |
 |---|---|---|
-| MXM | One 32-lane dot-product engine shared by all planes, on the 32 hard 12×12 multipliers nearest the center. Products are summed exactly and rounded once to f32, as specified. | 1 row/clock |
-| MXM accumulate | One pipelined f32/i32 adder | 1 row/clock |
-| VXM | One physical lane per tile, shared by all 16 ALU queues; all types and operations of the base ISA | 4 clocks per vector operation |
-| Exp, TanH, RSqrt (Log for the ISA) | One shared pipelined unit with extended internal precision, because the spec requires correct rounding | about 1 lane/clock |
-| SXM | Byte bus with a 32-to-1 select per lane, plus a 16×16 transposer per superlane | 1 stream/clock |
+| MXM | One 32-lane dot-product engine shared by all planes, on 32 multipliers. Products are summed exactly and rounded once to f32, as specified. | 1 row/clock |
+| MXM accumulate | One pipelined f32 adder | 1 row/clock |
+| VXM | Eight physical lanes, two per tile and superlane pair, shared by all 16 ALU queues | 4 clocks per vector operation |
+| Exp, TanH, RSqrt | One shared pipelined unit with extended internal precision, because the specification requires correct rounding; 46 multipliers | 1 lane/clock |
+| SXM | Crossbar of byte multiplexers, a quarter of the lanes per clock | 4 clocks per operation |
+
+Wide multiplexers and multipliers are instantiated as Gowin cells ([`mux.sv`](../opentsp-fpga/rtl/mux.sv), [`mul.sv`](../opentsp-fpga/rtl/mul.sv)). The open-source mapper needed 25 K more LUTs without them (M).
 
 ### 6.7 DMA engine and sequencer
 
-These are board logic, outside the OpenTSP chip.
+These are board logic, outside the OpenTSP chip ([`tang_board.sv`](../opentsp-fpga/rtl/tang_board.sv), [`board_dma.sv`](../opentsp-fpga/rtl/board_dma.sv)).
 
-- The DMA engine runs descriptors: address, stride, count, direction and an optional byte mask for writes. Weights are stored in the order the program consumes them, so reads are sequential.
-- The sequencer loads IQ images, issues restart and start, runs the stage list for each token, and reports tokens over UART.
-- The embedding row is fetched by giving the DMA engine the token number as a row index. This address calculation happens on the FPGA, not on the host CPU.
+- **One image in DDR** holds weights, tables, queue images and the lists of stages. [`image.py`](../opentsp-fpga/program/image.py) writes it.
+- **The DMA engine** has one channel in and one out. A transfer is a base address and up to four nested loops, plus offsets for the layer, the position or the token, and an optional byte lane for writes. Weights are stored in the order the program consumes them, so reads are sequential.
+- **The sequencer** runs a boot list once, then a prompt list or a generate list for each position. It loads the queue images, restarts the core and starts the transfers. `pick` returns the token, which it feeds back and sends to the host.
+- **The embedding row** is fetched by using the token number as a row index. This address calculation happens on the FPGA, not on the host CPU.
+- **The host link** is a UART at 3 Mbaud with five commands: write, read, generate, status, reset. [`tang.py`](../opentsp-fpga/host/tang.py) uses it. During generation only token numbers cross it.
 
 ## 7. The matrix loop
 
@@ -245,7 +255,7 @@ Every matrix–vector product uses the same loop:
 
 **Program text.** `Repeat` cannot space operations 64 cycles apart, so the `ABC` and `ACC` queues fetch their text with `Ifetch` from one SRAM slice, in chunks that repeat. No program text comes from DDR while weights stream. The LM head, 804,352 vectors, is a single stage.
 
-The core needs 1.04 clocks per architectural cycle in the LM head (M, from the schedule). It could take about 0.96 weight vectors per clock, more than the 0.75 that DDR3 is expected to sustain. DDR3 stays the limit.
+The core needs 1.27 clocks per architectural cycle in the LM head (M), so it takes 0.79 weight vectors per clock. That is close to what DDR3 can sustain; memory and core are roughly balanced.
 
 ## 8. The program
 
@@ -273,23 +283,25 @@ A **stage** is one set of queue images plus its DMA transfers. Between stages th
 
 ### 8.2 Clocks and speed
 
-Clocks per stage, counted on the generated schedule from stream register ports and VXM lanes, at 75% of DDR peak and 100 MHz (E):
+Clocks per stage of one generated token in the simulated core, with ingress data always ready (M):
 
 | Per generated token | Clocks | Share |
 |---|---:|---:|
-| `head` | 1,073 K | 58% |
-| `expand`, `contract` | 357 K | 19% |
-| `queries`, `out` | 182 K | 10% |
-| `scores`, `attention` | 95 K | 5% |
-| `exponentials`, `softmax` | 74 K | 4% |
-| Everything else | 73 K | 4% |
-| **Total** | **1,854 K = 18.5 ms** | |
+| `head` | 1,019 K | 54% |
+| `expand`, `contract` | 324 K | 17% |
+| `queries`, `out` | 165 K | 9% |
+| `exponentials`, `softmax` | 156 K | 8% |
+| `scores`, `attention` | 101 K | 5% |
+| Everything else | 129 K | 7% |
+| **Total** | **1,895 K** | |
 
-| | Generate | Prompt |
-|---|---:|---:|
-| **Tokens per second** | **54** | **128** |
+The complete board logic, with its DMA engine and a memory that accepts a command in a random part of the clocks and answers after 40:
 
-The count includes queue loading and FIFO filling. It assumes a DDR efficiency and a clock rate that only the board can confirm.
+| Memory efficiency | Clocks per generated token | Clocks per prompt token | At 100 MHz |
+|---:|---:|---:|---|
+@@SPEED@@
+
+The clock rate and the DDR efficiency are assumptions that only the board can confirm. The first token also needs the prompt's time, and booting takes under a thousand clocks.
 
 ### 8.3 Reproducing it
 
@@ -305,54 +317,69 @@ python3 opentsp-fpga/program/tinystories.py CHECKPOINT_DIR PACKAGE_DIR
 target/release/tang-sim opentsp-fpga/config/tang138k.json PACKAGE_DIR 8 7454 2402 257 640
 ```
 
-`CHECKPOINT_DIR` holds `pytorch_model.bin` of `roneneldan/TinyStories-8M`. The numbers after `PACKAGE_DIR` are the token count and the prompt, here "Once upon a time". `opentsp-fpga/program/clocks.py` prints the clock table, and `just fpga-program` runs the regression test with random weights.
+`CHECKPOINT_DIR` holds `pytorch_model.bin` of `roneneldan/TinyStories-8M`. The numbers after `PACKAGE_DIR` are the token count and the prompt, here "Once upon a time". `just fpga-program` runs the program's regression test with random weights, and `just fpga-rtl` that of the RTL.
 
 ## 9. Will it fit?
 
-| Block | LUT | Block RAM | DSP | Basis |
-|---|---:|---:|---:|---|
-| Datapath skeleton: stream registers, SRAM, routing, MXM, byte bus, VXM adders, ingress FIFO | 43.7 K | 200 | 16 | M, synthesis |
-| Rest of the VXM: multiply, compare, convert, integer | 11.8 K | 8 | 32 | E |
-| Transcendental unit | 6 K | 8 | 20 | E |
-| Transposers and permute maps | 3 K | 8 | 0 | E |
-| Front end and IQs | 12 K | 24 | 0 | E |
-| DMA engine and egress | 4 K | 8 | 0 | E |
-| DDR3 controller | 3.6 K | 24 | 0 | S |
-| Sequencer, UART, registers | 4 K | 2 | 4 | E |
-| **Total** | **88 K (64%)** | **282 (83%)** | **72 (24%)** | |
+Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distributed RAM:
 
-A tile with its complete VXM lane is estimated at 7.2 K LUT, or 78% of the logic beside its inner bands. Two spare strips above and below take the overflow.
+| Block | LUT | Flip-flops | Block RAM | DSP |
+|---|---:|---:|---:|---:|
+| VXM, eight lanes | 30.5 K | 19.0 K | 0 | 32 |
+| Transcendental unit | 4.3 K | 9.9 K | 6 | 93 |
+| MXM and accumulators | 12.0 K | 13.0 K | 17 | 68 |
+| SXM | 1.9 K | 0.6 K | 0 | 0 |
+| Stream registers and SRAM | 4.6 K | 8.7 K | 156 | 0 |
+| Queue generators | 35.0 K | 10.6 K | 44 | 0 |
+| Issue stage, ingress and egress | 4.0 K | 5.0 K | 16 | 0 |
+| DMA engine, sequencer, UART | 4.6 K | 4.3 K | 2 | 4 |
+| **Prototype** | **97 K** | **71 K** | **241** | **197** |
+| DDR3 controller (S) | 3.4 K | 5.8 K | 24 | 0 |
+| **Total** | **100 K (73%)** | **77 K (56%)** | **265 (78%)** | **197 of 298 (66%)** |
+
+The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 76% with the controller. Gowin's own synthesis will differ.
+
+@@TIMING@@
 
 **Timing.** The dot-product engine alone placed and routed at 159 MHz with the open-source flow (M). The full skeleton, pinned to the floorplan, routed completely at 108 MHz (M, one seed). Its slowest path is a leading-zero count and shift inside the VXM adder, 4.2 ns of logic and 5.0 ns of routing, so the real adder splits that stage. The skeleton has real datapath widths but stand-in control, and the flow's timing model is approximate, so 100 MHz still needs a Gowin build. Sources and scripts are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
 
-Reductions held in reserve, in order:
-
-1. **16-lane dot engine:** saves about 5 K LUT. A block then takes 64 clocks, still within its transfer time; cached K and V blocks take longer.
-2. **4-lane VXM:** saves about 11 K LUT and adds about 5% to token time.
-3. **Shallow buffers in distributed RAM** instead of block RAM, trading LUTs for up to 24 block RAMs.
-4. **Lower core clock,** behind an asynchronous FIFO to the 100 MHz DDR port.
+If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
 
 ## 10. Verification
 
-| Level | Check | Reference |
-|---|---|---|
-| Arithmetic units | Directed corner cases plus random vectors | `tsp-numerics` |
-| Core | Stream and SRAM write traces equal at every architectural cycle, on directed and random programs | ISS trace |
-| Determinism | Random DDR delays within the FIFO's margin give the same trace *and* the same clock count between doorbells | RTL against itself |
-| Underflow | DDR delays beyond the margin raise `OTS-E-TIM-001` | Injected fault |
-| Conformance | Vectors generated for `tang138k`, limited to those with a `pass` obligation | [platform.md §7.1](../opentsp-arch-spec/docs/platform.md#71-rtl-conformance) |
-| Stages | Every stage on the ISS, with a model of the DMA engine | NumPy model of section 2.2 |
-| Whole model | Prompt to generated text in Verilator with a DDR model | ISS tokens, bit-exact |
+| Level | Check | Reference | Status |
+|---|---|---|---|
+| Program | Every stage on the ISS with a model of the DMA engine | NumPy model | Passes |
+| Arithmetic units | Corner cases and random vectors; all 880 million f32 inputs on which the transcendental unit has to compute | `tsp-numerics` | Passes |
+| Queue generators | Order and cycle of every operation of the program | A separate reading of the text in Python | Passes |
+| Core | SRAM after each of the program's stages, with and without gaps in the ingress data | ISS dump, bit for bit | Passes |
+| Gowin primitives | The same core and unit checks on the cells that the board build instantiates | As above | Passes, with stand-in cells |
+| Stream word reuse | No result replaces a word that still has a reader, for any delay | Checker in the simulated core | Passes |
+| Board logic | Prompt to tokens over the serial line, for several memory speeds; also through `board/top.sv` | ISS tokens | Passes |
+| Host tool | Load, generate and status against the simulated board | ISS tokens | Passes |
 
-Each checker also gets an adverse control: an injected fault it must catch.
+Most levels also have an adverse control that must be caught: an injected wrong result in each arithmetic unit, a flipped bit in the reference dump, a damaged weight in the image, a late stream on the ISS.
+
+**What these checks do not cover:**
+
+- **Programs other than this one.** The core is compared with the ISS on the TinyStories program only, not on directed or random programs, and only at stage ends, not in every cycle.
+- **Conformance.** The vectors of [platform.md §7.1](../opentsp-arch-spec/docs/platform.md#71-rtl-conformance) have not been run on it.
+- **Vendor models.** The Gowin cells, PLL and DDR3 controller are stand-ins written for this project.
 
 **What this environment cannot show:** Gowin EDA and the board are not available here. Timing closure, sustained DDR bandwidth, final utilization and measured tokens per second need a Gowin build and a run on the board. Passing tests will not establish whole-machine correctness.
 
 ## 11. Scope and known deviations
 
-- **Not claimed as fully 0.1 conforming.** ECC and the `fault` diagnostics are not implemented, although platform.md §7.1 requires them.
+- **Not claimed as 0.1 conforming.** ECC and the `fault` diagnostics are not implemented, although platform.md §7.1 requires them. This is an implementation of the instructions that the workload needs.
+- **Unsupported instructions** raise an error bit that the host can read, and the results of that run are void:
+  - VXM: `Log`; f16 and i8 forms of the transcendental functions; superlane groups of four
+  - SXM: `Transpose`, `Rotate`, `Select` and wide map loads
+  - MXM: i8 and other types than f16 weights; planes other than 0; the separate load and install of weights; i32 accumulation
+  - SRAM: `Gather`, `Scatter`, `SetSegment`
+  - Control: `IfetchM`, `Sync`, `Notify`, `HostWait`, `SetVL`, `Config`, and several instructions in one parcel
+- **No waiting instructions.** An instruction that the architecture would hold until its queue or path is free is not supported; a schedule avoids it. One `Ifetch` at a time may be open per queue.
 - **No chip-to-chip links.** The schema requires at least one, so the profile declares them, but programs that use them are unsupported.
-- **Malformed programs** may stall or stop. Section 7.1 places no obligation on RTL for them. `tsp-iss verify` should pass before a program is loaded.
+- **Diagnostics are the simulator's job.** `tang-sim` runs every stage on the ISS and reports any diagnostic. A program should pass there before it is loaded.
 - **One sequence at a time, greedy only.**
 - **Specification and existing profiles are unchanged.**
 - **Vendor IP is not redistributed.** The Gowin PLL and DDR3 controller are generated locally in Gowin EDA; the repository holds only wrappers, constraints and settings.
@@ -369,9 +396,9 @@ Each checker also gets an adverse control: an injected fault it must catch.
 
 ## 13. Milestones
 
-1. **Program on the ISS: done.** Section 8.1 has the results.
-2. **Arithmetic units,** each checked against `tsp-numerics`.
-3. **Core RTL,** with traces matching the ISS on directed and random programs.
-4. **Whole model in simulation,** with the DDR model, DMA engine, sequencer and host tool.
-5. **Board package:** top level, constraints, Gowin build script, resource report and bring-up guide.
-6. **On the board:** timing closure, sustained DDR bandwidth and measured tokens per second.
+1. **Program on the ISS: done.** Section 8.1.
+2. **Arithmetic units: done,** checked against `tsp-numerics`.
+3. **Core RTL: done for this program.** Section 10 says what is not covered.
+4. **Whole model in simulation: done,** with DMA engine, sequencer, memory model and host tool.
+5. **Board package: written, not built.** Top level, constraints, build script and [guide](fpga-prototype-board.md).
+6. **On the board: open.** It needs Gowin EDA and the hardware: timing closure, sustained DDR bandwidth and measured tokens per second.

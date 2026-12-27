@@ -38,6 +38,7 @@ fpga-rtl:
     cargo build --release -q -p tang-sim
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     bash opentsp-fpga/sim/units.sh "$work"
+    GOWIN=1 bash opentsp-fpga/sim/units.sh "$work/gowin" 200000 7
     python3 opentsp-fpga/tests/test_rtl.py
     python3 opentsp-fpga/tests/test_board.py
 
