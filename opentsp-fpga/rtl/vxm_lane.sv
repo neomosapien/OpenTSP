@@ -29,6 +29,16 @@ module vxm_lane (
         case (s) 0: ones = 32'hff; 1: ones = 32'hffff; default: ones = 32'hffff_ffff; endcase
     endfunction
 
+    function automatic logic [31:0] highest(input logic [3:0] a);                         // of an integer type
+        highest = is_unsigned(a) ? ones(size(a)) : ones(size(a)) >> 1;
+    endfunction
+    function automatic logic [31:0] lowest(input logic [3:0] a);
+        lowest = is_unsigned(a) ? 0 : ones(size(a)) ^ (ones(size(a)) >> 1);
+    endfunction
+    function automatic logic [3:0] result(input logic [13:0] o);                          // the type of the result
+        result = o[13:8] == 42 ? o[3:0] : o[7:4];
+    endfunction
+
     // A float operand as sign, class and mag * 2^e with mag left-justified in 24 bits; e is kept with an offset of 149.
     typedef struct packed {logic neg, nan, inf, zero; logic [23:0] mag; logic [8:0] e;} num_t;
     function automatic logic [36:0] unpack(input logic [3:0] a, input logic [31:0] v);
@@ -47,7 +57,7 @@ module vxm_lane (
     endfunction
 
     // 1: decode.
-    logic [8:1][13:0] op;                                                                  // fn, t, d
+    logic [7:1][13:0] op;                                                                  // fn, t, d
     num_t a1, b1;
     logic signed [32:0] ka1, kb1, ma1, mb1;                                               // comparison keys, multiplier operands
     logic [31:0] x1, y1;
@@ -75,7 +85,7 @@ module vxm_lane (
     end
     always_ff @(posedge clk) begin
         op[1] <= {fn, t, d};
-        for (int i = 2; i <= 8; i++) op[i] <= op[i - 1];
+        for (int i = 2; i <= 7; i++) op[i] <= op[i - 1];
         a1 <= ua;
         b1 <= ub;
         if (fn == 3) b1.neg <= ~ub.neg;
@@ -288,26 +298,30 @@ module vxm_lane (
     logic signed [10:0] emin4, bits4;
     logic neg5, keep5, nan5, inf5, infneg5, zneg5, src_nan5, src_inf5, src_neg5, zero5;
     logic [31:0] value5, int5;
-    logic [3:0] rt4;
+    logic [3:0] rt3;
+    logic clamp4;                                                                         // an integer result that saturates
     logic over, under;
     logic [31:0] hi4, lo4, m4;
     always_comb begin
-        rt4 = op[4][13:8] == 42 ? op[4][3:0] : op[4][7:4];
-        m4 = ones(size(rt4));
-        hi4 = is_unsigned(rt4) ? m4 : m4 >> 1;
-        lo4 = is_unsigned(rt4) ? 0 : m4 ^ (m4 >> 1);
-        under = int4[65] && (is_unsigned(rt4) || !(&(int4[64:0] | {33'b0, hi4})));
+        under = int4[65] && (lo4 == 0 || !(&(int4[64:0] | {33'b0, hi4})));
         over = !int4[65] && |(int4[64:0] & ~{33'b0, hi4});
     end
+    // What depends only on the operation is decoded a stage before its use.
     // The smallest normal exponent + 149, and the fraction bits; for an integer result the unit has exponent 0.
-    always_comb
-        case (rt4)
-            F16:     begin emin4 = 11'sd135; bits4 = 11'sd10; end
-            E4M3:    begin emin4 = 11'sd143; bits4 = 11'sd3; end
-            E5M2:    begin emin4 = 11'sd135; bits4 = 11'sd2; end
-            F32:     begin emin4 = 11'sd23; bits4 = 11'sd23; end
-            default: begin emin4 = 11'sd149; bits4 = 11'sd0; end
+    assign rt3 = result(op[3]);
+    always_ff @(posedge clk) begin
+        case (rt3)
+            F16:     begin emin4 <= 11'sd135; bits4 <= 11'sd10; end
+            E4M3:    begin emin4 <= 11'sd143; bits4 <= 11'sd3; end
+            E5M2:    begin emin4 <= 11'sd135; bits4 <= 11'sd2; end
+            F32:     begin emin4 <= 11'sd23; bits4 <= 11'sd23; end
+            default: begin emin4 <= 11'sd149; bits4 <= 11'sd0; end
         endcase
+        m4 <= ones(size(rt3));
+        hi4 <= highest(rt3);
+        lo4 <= lowest(rt3);
+        clamp4 <= op[3][13:8] == 1 || op[3][13:8] == 4 || op[3][13:8] == 7 || op[3][13:8] == 42;
+    end
     // The first digit of four bits that is not zero, and the first bit in it; all digits at once, because a search by halves is
     // one long path. 48 if there is none.
     function automatic logic [5:0] leading_zeros(input logic [47:0] v);
@@ -336,7 +350,7 @@ module vxm_lane (
         over5 <= e4 + (11'sd47 - emin4);                                                  // exponent of bit 47 over the smallest normal
         denormal5 <= (emin4 - bits4 + 11'sd34) - e4;                                      // distance if the unit is that of a subnormal
         int5 <= int4[31:0] & m4;
-        if (op[4][13:8] == 1 || op[4][13:8] == 4 || op[4][13:8] == 7 || op[4][13:8] == 42) begin
+        if (clamp4) begin
             if (over) int5 <= hi4;
             if (under) int5 <= lo4;
         end
@@ -353,17 +367,20 @@ module vxm_lane (
     logic [3:0] rt5;
     logic [4:0] mbits5;
     logic signed [10:0] over_min, distance5, span5;
-    logic toint5;
-    always_comb begin
-        rt5 = op[5][13:8] == 42 ? op[5][3:0] : op[5][7:4];
-        toint5 = !is_float(rt5);
-        case (rt5)
-            F16:     begin mbits5 = 10; span5 = 11'sd29; end
-            E4M3:    begin mbits5 = 3; span5 = 11'sd14; end
-            E5M2:    begin mbits5 = 2; span5 = 11'sd29; end
-            F32:     begin mbits5 = 23; span5 = 11'sd253; end
-            default: begin mbits5 = 0; span5 = 11'sd33; end
+    logic toint5, convert5;                                                               // convert: from a float
+    always_ff @(posedge clk) begin
+        rt5 <= result(op[4]);
+        toint5 <= !is_float(result(op[4]));
+        convert5 <= op[4][13:8] == 42 && is_float(op[4][7:4]);
+        case (result(op[4]))
+            F16:     begin mbits5 <= 10; span5 <= 11'sd29; end
+            E4M3:    begin mbits5 <= 3; span5 <= 11'sd14; end
+            E5M2:    begin mbits5 <= 2; span5 <= 11'sd29; end
+            F32:     begin mbits5 <= 23; span5 <= 11'sd253; end
+            default: begin mbits5 <= 0; span5 <= 11'sd33; end
         endcase
+    end
+    always_comb begin
         over_min = over5 - $signed({5'b0, lz5});                                          // exponent of the leading bit, likewise
         distance5 = toint5 || over_min < 0 ? denormal5 : $signed({4'b0, 7'd81 - {2'b0, mbits5} - {1'b0, lz5}});
     end
@@ -375,7 +392,7 @@ module vxm_lane (
         neg6 <= src_inf5 && toint5 ? src_neg5 : neg5;
         zero6 <= zero5 || src_nan5;
         huge6 <= toint5 ? src_inf5 || (!zero5 && !src_nan5 && over_min > span5) : over_min > span5;
-        known6 <= keep5 || (toint5 ? !(op[5][13:8] == 42 && is_float(op[5][7:4])) : nan5 || inf5 || zero5);
+        known6 <= keep5 || (toint5 ? !convert5 : nan5 || inf5 || zero5);
         value6 <= keep5 ? value5 : toint5 ? int5 : nan5 ? canon(rt5) : inf5 ? infinity(rt5, infneg5) : signed_zero(rt5, zneg5);
     end
 
@@ -409,14 +426,15 @@ module vxm_lane (
     end
 
     // 9: overflow and packing.
-    logic [3:0] rt8;
-    logic [31:0] inf8, m8, hi8, lo8, magnitude;
+    logic [31:0] inf8, zero8, m8, hi8, lo8, magnitude;                                    // zero: with the sign of the result
+    always_ff @(posedge clk) begin
+        inf8 <= infinity(result(op[7]), 1'b0);
+        zero8 <= signed_zero(result(op[7]), neg7);
+        m8 <= ones(size(result(op[7])));
+        hi8 <= highest(result(op[7]));
+        lo8 <= lowest(result(op[7]));
+    end
     always_comb begin
-        rt8 = op[8][13:8] == 42 ? op[8][3:0] : op[8][7:4];
-        inf8 = infinity(rt8, 1'b0);
-        m8 = ones(size(rt8));
-        hi8 = is_unsigned(rt8) ? m8 : m8 >> 1;
-        lo8 = is_unsigned(rt8) ? 0 : m8 ^ (m8 >> 1);
         magnitude = huge8 || whole8[31:0] > inf8 ? inf8 : whole8[31:0];
     end
     always_ff @(posedge clk) begin
@@ -424,6 +442,6 @@ module vxm_lane (
         else if (fromfloat8) begin
             if (neg8) r <= huge8 || whole8 > {2'b0, lo8} ? lo8 : -whole8[31:0] & m8;
             else r <= huge8 || whole8 > {2'b0, hi8} ? hi8 : whole8[31:0];
-        end else r <= magnitude | signed_zero(rt8, neg8);
+        end else r <= magnitude | zero8;
     end
 endmodule

@@ -349,17 +349,17 @@ The open-source packer counts 99 K LUTs for the prototype alone, because it uses
 
 | Unit | MHz |
 |---|---:|
-| Whole VXM: eight lanes and the transcendental unit | 85 before the last change to its slowest path |
+| Whole VXM: eight lanes and the transcendental unit | 98 before the last change to its slowest path |
 | Issue stage with decoders and event FIFOs | 143, 147 |
 | Queue generator, SRAM slices | 145 |
 | Queue generator, VXM | 152 |
 | Queue generator, matrix and SXM units | 147 |
 | DMA engine, sequencer, UART | 143 |
 | MXM with accumulators | 144 |
-| Transcendental unit | 152 |
-| One VXM lane | 156 |
+| Transcendental unit | 155 |
+| One VXM lane | 140 |
 | SXM | 194 |
-| Stream registers and SRAM | 245 |
+| Stream registers and SRAM | 235 |
 
 The VXM is the limit. Other seeds of earlier versions differed by up to 15 MHz. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above; two reduced versions gave no usable placement either), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
