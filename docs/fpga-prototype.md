@@ -342,6 +342,8 @@ Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distribute
 
 The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 75% with the controller. Gowin's own synthesis will differ.
 
+**The fit depends on registers that work without their LUT.** 47 K of the flip-flops take their data from a memory, a multiplier, a multiplexer or another flip-flop, not from a LUT beside them (M). The open-source placer spends a LUT site on each, needs 143 K of 138 K sites that way, and cannot place the whole prototype. The chip does not have this limit: the select wire of a site can feed its register directly. In three bitstreams that Gowin's tools built for this board ([Sipeed's examples](https://github.com/sipeed/TangMega-138KPro-example)), 1,267 registers are connected so while the LUT beside them drives other logic (M). Gowin's guide for its [earlier families](https://cdn.gowinsemi.com.cn/UG288E.pdf) describes the same input (S). Only a Gowin build can show how well its placer uses this at the density of this design.
+
 **Timing.** Every unit was placed and routed by itself with the open-source tools, between registers (M, one seed):
 
 | Unit | MHz |
@@ -357,7 +359,7 @@ The open-source packer counts 100 K LUTs for the prototype alone, because it use
 | Stream registers and SRAM | 245 |
 | SXM | 267 |
 
-The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known yet, and the open-source timing model is approximate, so 100 MHz remains a target for a Gowin build.
+The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
 A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh). The board build does not pass the floorplan to Gowin EDA yet: its constraints need the block names that Gowin's own synthesis gives, so for now its placer works freely.
 
