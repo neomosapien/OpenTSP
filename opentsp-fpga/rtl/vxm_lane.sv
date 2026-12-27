@@ -308,15 +308,26 @@ module vxm_lane (
             F32:     begin emin4 = 11'sd23; bits4 = 11'sd23; end
             default: begin emin4 = 11'sd149; bits4 = 11'sd0; end
         endcase
+    // The first digit of four bits that is not zero, and the first bit in it; all digits at once, because a search by halves is
+    // one long path. 48 if there is none.
     function automatic logic [5:0] leading_zeros(input logic [47:0] v);
-        logic [63:0] w;
-        w = {v, 16'hffff};
-        leading_zeros = 0;
-        for (int i = 5; i >= 0; i--)
-            if (w[63 -: 32] >> (32 - (1 << i)) == 0) begin
-                leading_zeros[i] = 1;
-                w = w << (1 << i);
-            end
+        logic [15:0][3:0] digit;                                                          // the last one has the leading bits
+        logic [15:0][1:0] bit_in;
+        logic [3:0][1:0] digit_in, bit_of;
+        logic [15:0] none;
+        logic [1:0] group, place;
+        digit = {v, 16'hffff};
+        for (int k = 0; k < 16; k++) begin
+            none[k] = digit[k] == 0;
+            bit_in[k] = digit[k][3] ? 2'd0 : digit[k][2] ? 2'd1 : digit[k][1] ? 2'd2 : 2'd3;
+        end
+        for (int g = 0; g < 4; g++) begin
+            digit_in[g] = !none[4*g+3] ? 2'd0 : !none[4*g+2] ? 2'd1 : !none[4*g+1] ? 2'd2 : 2'd3;
+            bit_of[g] = bit_in[{2'(g), ~digit_in[g]}];
+        end
+        group = !(&none[15:12]) ? 2'd0 : !(&none[11:8]) ? 2'd1 : !(&none[7:4]) ? 2'd2 : 2'd3;
+        place = ~group;                                                                   // an index of its own: tools differ on the width of `[~group]`
+        leading_zeros = {group, digit_in[place], bit_of[place]};
     endfunction
     always_ff @(posedge clk) begin
         mag5 <= mag4;

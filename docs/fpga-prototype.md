@@ -349,6 +349,7 @@ The open-source packer counts 99 K LUTs for the prototype alone, because it uses
 
 | Unit | MHz |
 |---|---:|
+| Whole VXM: eight lanes and the transcendental unit | 85 before the last change to its slowest path |
 | Issue stage with decoders and event FIFOs | 143, 147 |
 | Queue generator, SRAM slices | 145 |
 | Queue generator, VXM | 152 |
@@ -356,11 +357,11 @@ The open-source packer counts 99 K LUTs for the prototype alone, because it uses
 | DMA engine, sequencer, UART | 143 |
 | MXM with accumulators | 144 |
 | Transcendental unit | 152 |
-| VXM lane | 156 |
-| SXM | 197 |
+| One VXM lane | 156 |
+| SXM | 194 |
 | Stream registers and SRAM | 245 |
 
-No single unit is the limit. Other seeds of earlier versions differed by up to 15 MHz. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above; two reduced versions gave no usable placement either), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
+The VXM is the limit. Other seeds of earlier versions differed by up to 15 MHz. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above; two reduced versions gave no usable placement either), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
 A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh). The board build does not pass the floorplan to Gowin EDA yet: its constraints need the block names that Gowin's own synthesis gives, so for now its placer works freely.
 
