@@ -15,7 +15,7 @@ The target is a Sipeed Tang Mega 138K Pro Dock (`GW5AST-LV138FPG676AC1/I0`) runn
 - **Speed:** 2.0 M clocks per generated token and 0.94 M per prompt token in simulation, with memory at 75% of its peak (M). At 100 MHz that is 50 and 106 tokens/s (E, because neither the clock rate nor the memory efficiency is confirmed).
 - **Size:** about 75% of LUTs, 78% of block RAM and 66% of DSPs, including the DDR3 controller (M, open-source synthesis).
 
-Section 12 lists the decisions that need review.
+Section 12 lists the design decisions and their alternatives.
 
 ## 2. Board and workload
 
@@ -405,9 +405,11 @@ Most levels also have an adverse control that must be caught: an injected wrong 
 - **Specification and existing profiles are unchanged.**
 - **Vendor IP is not redistributed.** The Gowin PLL and DDR3 controller are generated locally in Gowin EDA; the repository holds only wrappers, constraints and settings.
 
-## 12. Decisions for review
+## 12. Decisions
 
-| # | Question | Recommendation | Alternative |
+These choices were reviewed and accepted. The alternatives remain possible later changes.
+
+| # | Question | Decision | Alternative |
 |---|---|---|---|
 | 1 | Stream registers | Rotated block RAM banks, with a schedule-determined number of clocks per cycle | None found: flip-flops need five times the chip |
 | 2 | Number format | f16: 99.4% agreement | i8: nearly twice as fast, 97.9% agreement |
