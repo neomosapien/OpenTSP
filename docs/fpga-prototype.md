@@ -371,6 +371,7 @@ If the design does not reach its clock, the reserve is a **lower core clock** fo
 | Arithmetic units | Corner cases and random vectors; all 880 million f32 inputs on which the transcendental unit has to compute | `tsp-numerics` | Passes |
 | Queue generators | Order and cycle of every operation of the program | A separate reading of the text in Python | Passes |
 | Core | SRAM after each of the program's stages, with and without gaps in the ingress data | ISS dump, bit for bit | Passes |
+| Random programs | SRAM after each stage of [random programs](../opentsp-fpga/tests/test_random.py): every supported vector operation in every type, all conversions, chained operands, loop nests, maps, shifts, matrix products and host transfers | ISS dump, bit for bit | Passes |
 | Gowin primitives | The same core and unit checks on the cells that the board build instantiates | As above | Passes, with stand-in cells |
 | Stream word reuse | No result replaces a word that still has a reader, for any delay | Checker in the simulated core | Passes |
 | Board logic | Prompt to tokens over the serial line, for several memory speeds; also through `board/top.sv` | ISS tokens | Passes |
@@ -380,7 +381,7 @@ Most levels also have an adverse control that must be caught: an injected wrong 
 
 **What these checks do not cover:**
 
-- **Programs other than this one.** The core is compared with the ISS on the TinyStories program only, not on directed or random programs, and only at stage ends, not in every cycle.
+- **Every program.** Random programs reach about 900 combinations of operation, type and chaining, but not all timings. They found one error that the TinyStories program does not trigger: two different transcendental functions could overlap when a lane operation was issued between them. The core is compared only at stage ends, not in every cycle.
 - **Conformance.** The vectors of [platform.md §7.1](../opentsp-arch-spec/docs/platform.md#71-rtl-conformance) have not been run on it.
 - **Vendor models.** The Gowin cells, PLL and DDR3 controller are stand-ins written for this project.
 

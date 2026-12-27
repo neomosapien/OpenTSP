@@ -333,7 +333,7 @@ module tang_core (
             v_open <= !v_take;
             v_part <= 2'd1;
             v_clocks <= 5'd1;
-            func_last <= v_fn[1:0];
+            if (v_kind == FUNC) func_last <= v_fn[1:0];
         end else begin
             v_part <= v_part + 2'd1;
             v_clocks <= v_clocks + 5'd1;
