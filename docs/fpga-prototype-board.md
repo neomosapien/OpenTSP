@@ -77,6 +77,8 @@ Check these in the reports before loading anything:
 
 If the clock is missed, a lower frequency works without other changes: lower `clkout1` and `clkout2` together, and set `DIVISOR` in `board/top.sv` to the user clock divided by the baud rate.
 
+If the placer finds no legal placement, compare the report's count of registers without a LUT with [section 9 of the design](fpga-prototype.md#9-will-it-fit): the fit depends on Gowin's placer using a site's LUT and register for different signals.
+
 ## 5. Load and check
 
 Program the FPGA's SRAM with `BUILD_DIR/impl/pnr/tang138k.fs`. The LEDs from 0 to 4 show:
