@@ -30,6 +30,8 @@ QUADS = [tuple(range(s, s + 4)) for s in (0, 4, 8, 44, 48, 52)]
 SLICES = [s for q in QUADS for s in q]
 WORDS = [*range(16), *range(128, 144)]                      # the words in use, in both banks
 MAP_SLICE, MAPS = 46, 200
+FINITE = 16                                                 # and 15 more words: f16 numbers that nothing replaces, for products
+NEAR = [s for s in SLICES if gap(s, "W", "write") < gap(IWS, "W", "read")]       # upstream of the matrix unit
 WIDTH = {"i8": 1, "u8": 1, "b8": 1, "e4m3": 1, "e5m2": 1, "f16": 2, "i16": 2, "u16": 2, "b16": 2, "i32": 4, "f32": 4, "u32": 4, "b32": 4}
 ANY = list(WIDTH)
 NUMBER = [t for t in ANY if t[0] != "b"]
@@ -50,12 +52,12 @@ ZONE = 64                                                   # DDR vectors that a
 class Program:
     """A package of random stages. `used` counts what they contain."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, stages=STAGES):
         self.rng, self.used = random.Random(seed), collections.Counter()
         self.data = []                                      # DDR vectors
         self.stages = [self.boot()]
-        self.zones = [len(self.data) + i * ZONE for i in range(STAGES)]
-        while len(self.stages) <= STAGES:
+        self.zones = [len(self.data) + i * ZONE for i in range(stages)]
+        while len(self.stages) <= stages:
             self.stages.append(self.stage(len(self.stages) - 1))
 
     # -- operands
@@ -77,6 +79,12 @@ class Program:
             v = r.choice(np.array([0, 1, 0x7f, 0x80, 0xff, 0x7e, 0x3c], np.uint8), 128)
         return [p.tobytes() for p in np.ascontiguousarray(v).view(np.uint8).reshape(32, 4).T]
 
+    def finite(self):
+        """Two vectors of f16 numbers, large and small, that keep a sum of products finite: elsewhere a NaN hides most of them."""
+        r = np.random.default_rng(self.rng.getrandbits(32))
+        v = (r.standard_normal(64) * 2.0 ** r.integers(-24, 7, 64)).astype(np.float16)
+        return [p.tobytes() for p in np.ascontiguousarray(v).view(np.uint8).reshape(32, 4).T]
+
     def slices(self, width):
         """The slices of an operand's planes, in one hemisphere; usually those that hold whole values."""
         quad = self.rng.randrange(6)
@@ -85,13 +93,13 @@ class Program:
             return QUADS[quad][first:first + width]
         return tuple(self.rng.sample(SLICES[quad // 3 * 12:][:12], width))
 
-    def ref(self, width, n, slices=None):
+    def ref(self, width, n, slices=None, words=WORDS):
         """n references in a random loop nest."""
         while True:
             inner = self.rng.choice([k for k in range(1, n + 1) if n % k == 0])
             step = lambda: self.rng.choice([1, 1, 0, -1, 2, 3, 128, -127, 129])
-            r = Ref(Arr(slices or self.slices(width), self.rng.choice(WORDS), 1), 0, ((step(), inner), (step(), n // inner)))
-            if all(r.arr.base + i in WORDS for i in r.index()):
+            r = Ref(Arr(slices or self.slices(width), self.rng.choice(words), 1), 0, ((step(), inner), (step(), n // inner)))
+            if all(r.arr.base + i in words for i in r.index()):
                 return r
 
     # -- operations: each builds an Op, or raises ScheduleError when its random choices cannot work
@@ -169,14 +177,14 @@ class Program:
     def product(self, o):
         """Matrices of 32 x 32 f16, one every 64 cycles, with one or two products each."""
         blocks, per = self.rng.choice([1, 2, 3]), self.rng.choice([1, 2])
-        near = [s for s in SLICES if gap(s, "W", "write") < gap(IWS, "W", "read")]
-        w = self.read(o, self.ref(16, 4 * blocks, tuple(self.rng.sample(near, 16))), "W", IWS, 0, 16)
+        words = self.rng.choice([WORDS, *[range(FINITE, FINITE + 16)] * 5])
+        w = self.read(o, self.ref(16, 4 * blocks, tuple(self.rng.sample(NEAR, 16)), words), "W", IWS, 0, 16)
         w.streams = range(0, 16)
         o.unit((IWS,), 0, lambda q: f"iw.f16 W:{w.base}", 4 * blocks, 16)
         fresh = [True, True]
         for b in range(blocks):
             use = 64 * b + 48 + delay("iw")
-            x = self.read(o, self.ref(2, per), "W", ABC, use)
+            x = self.read(o, self.ref(2, per, words=words), "W", ABC, use)
             x.streams = range(16, 32)
             o.unit((ABC,), use, lambda q, x=x: f"abc.f16 W:{x.base}", per)
             for j in range(per):
@@ -196,6 +204,9 @@ class Program:
                 receive(st, [Arr(quad, base, 16)], desc(len(self.data), (64, 1)))
                 for _ in range(16):
                     self.data += self.quad_words()
+            receive(st, [Arr(quad, FINITE, 16)], desc(len(self.data), (64, 1)))
+            for _ in range(16):
+                self.data += self.finite()
         receive(st, [Arr((MAP_SLICE,), MAPS, 16)], desc(len(self.data), (16, 1)))
         for i in range(16):                                 # Distribute: any lane or none; Permute: no lane twice
             lanes = [self.rng.randrange(18) for _ in range(32)] if i < 8 else self.rng.sample(range(40), 32)
@@ -256,16 +267,21 @@ class Program:
             f.write(b"".join(self.data) + bytes(32 * ZONE * STAGES))
 
 
-def compare(seed, core, scratch, *options):
-    """Runs the program of a seed on both; returns (what it contains, the simulator's result, the core's result)."""
-    program = Program(seed)
+def run(program, core, scratch, *options):
+    """Runs a program on both; returns the simulator's result and the core's."""
     program.write(scratch)
     at = lambda name: os.path.join(scratch, name)
-    run = lambda *args: subprocess.run([str(a) for a in args], capture_output=True, text=True)
-    iss = run(SIM, PROFILE, scratch, "--dump", at("dump"), 1, 0)
+    call = lambda *args: subprocess.run([str(a) for a in args], capture_output=True, text=True)
+    iss = call(SIM, PROFILE, scratch, "--dump", at("dump"), 1, 0)
     with open(at("program.txt"), "w") as f:
         subprocess.run([sys.executable, os.path.join(HERE, "..", "sim", "flat.py"), scratch], check=True, stdout=f)
-    return program.used, iss, run(core, at("program.txt"), at("ddr.bin"), "--check", at("dump"), *options, 1, 0)
+    return iss, call(core, at("program.txt"), at("ddr.bin"), "--check", at("dump"), *options, 1, 0)
+
+
+def compare(seed, core, scratch, *options):
+    """The program of a seed: (what it contains, the simulator's result, the core's result)."""
+    program = Program(seed)
+    return program.used, *run(program, core, scratch, *options)
 
 
 class Random(unittest.TestCase):

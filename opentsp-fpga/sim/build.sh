@@ -17,7 +17,7 @@ flags="-O2 -DDIVISOR=8"
 case $kind in
     core) top=tang_core; main=core.cpp; options+=(-DTANG_CHECK -I"$here") ;;
     cells) top=tang_core; main=core.cpp; options+=(-DTANG_CHECK -DGOWIN -I"$here"); files+=("$here/gowin_cells.sv") ;;
-    board) top=tang_board; main=board.cpp; options+=(-GDIVISOR=8) ;;
+    board) top=tang_board; main=board.cpp; options+=(-GDIVISOR=8 -GTIMEOUT=14) ;;
     top)
         top=tang138k_top; main=board.cpp; flags="$flags -DBOARD_TOP"
         sed 's/DIVISOR(33)/DIVISOR(8)/' "$here/../board/top.sv" > "$out/top.sv"

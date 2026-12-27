@@ -24,6 +24,7 @@ ABC, ACC, IWS = 105, 106, 104
 RX, TX = {"E": 128, "W": 142}, {"W": 126, "E": 140}       # the queue whose station is on that stream row
 DST, SHF, PRM = (116, 117, 118, 119), (122, 123), (124,)  # west SXM: reads row W, turns onto row E
 DIAGONALS = 64                                            # diagonals of a stream that the prototype tells apart
+CYCLES = 1 << 20                                          # of a stage, at most
 SWEEP = 6000                                              # cycles searched for a free slot before giving up
 _text = {}
 
@@ -337,6 +338,8 @@ class Stage:
 
     # -- the image
     def image(self):
+        if self.end >= CYCLES:
+            raise ScheduleError(f"{self.name}: {self.end} cycles, and the prototype counts fewer than {CYCLES}")
         out = {}
         for q, lines in sorted(self.text.items()):
             units, prev = [], -1

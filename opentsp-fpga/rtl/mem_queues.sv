@@ -64,7 +64,7 @@ module mem_queues (
     logic [1:0] level;
     logic any_field;
     logic [1:0] field;                                                       // the last field written in this level
-    logic [16:0] reach;
+    logic [18:0] reach;
     logic [8:0] step;
     logic [4:0] sstep;
     logic [15:0] iters;
@@ -131,10 +131,10 @@ module mem_queues (
     assign open_at = rd[pick];
 
     // the memory of the loop levels, {path, side, level}: distance, iterations, stream step, step
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [46:0] levels[128];
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [48:0] levels[128];
     logic [13:0] bases[32];                                                  // {path, side}: stream reference and word
     logic [6:0] lv_ra;
-    logic [46:0] lv;
+    logic [48:0] lv;
     always_ff @(posedge clk) begin
         if (level_we) levels[{b_path, !side[b_path], level}] <= {reach, iters, sstep, step};
         lv <= levels[lv_ra];
@@ -212,7 +212,7 @@ module mem_queues (
                 bases[{path, !side[path]}] <= {u[31:26], high[7:0]};
                 level <= '0;
                 any_field <= 1'b0;
-                reach <= 17'd1;
+                reach <= 19'd1;
                 step <= '0;
                 sstep <= '0;
                 iters <= 16'd2;
@@ -230,7 +230,7 @@ module mem_queues (
                     iters <= 16'd2;
                 end
                 case (f)
-                    2'd0: reach <= reach + 17'(at_least_one);
+                    2'd0: reach <= reach + 19'(at_least_one);
                     2'd1: step <= value[8:0];
                     2'd2: sstep <= value[4:0];
                     default: iters <= at_least_one;
@@ -270,7 +270,7 @@ module mem_queues (
             one[pa] <= w_one[pa];
         end
         for (int p = 0; p < NP; p++) begin
-            if (v1 & p1 == 4'(p)) at[p] <= t1 + T'(lv[46:30]);
+            if (v1 & p1 == 4'(p)) at[p] <= t1 + T'(lv[48:30]);
             else if (activate & pa == 4'(p)) at[p] <= w_at0;
             if (grant[p] & out_ready) begin
                 if (ends[p]) active[p] <= 1'b0;

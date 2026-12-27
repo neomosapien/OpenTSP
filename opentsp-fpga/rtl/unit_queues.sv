@@ -153,6 +153,10 @@ module unit_queues #(
 
     logic [T-1:0] c_new;
     assign c_new = t_last + 1'b1 + nops;
+    // cycle numbers use all of their bits, so a difference has no sign; a queue is held for less than 2^17 cycles by a Repeat
+    logic [T-1:0] over, over_r;
+    assign over = c_new - t_free;
+    assign over_r = r_at - c;
     always_ff @(posedge clk) begin
         if (start) begin
             busy <= 1'b1;
@@ -179,7 +183,7 @@ module unit_queues #(
                     state <= DISPATCH;
                 end
             DISPATCH: begin
-                c <= $signed(c_new - t_free) >= 0 ? c_new : t_free;
+                c <= &over[T-1-:3] ? t_free : c_new;
                 nops <= '0;
                 state <= is_repeat ? REPEAT1 : EMIT;
             end
@@ -197,7 +201,7 @@ module unit_queues #(
                 state <= REPEAT2;
             end
             REPEAT2: begin
-                if ($signed(c - r_at) > 0) r_at <= c;
+                if (over_r[T-1-:3] != 0) r_at <= c;
                 r_span <= T'(r_n - 12'd1) * T'(r_gap);
                 state <= REPEAT3;
             end

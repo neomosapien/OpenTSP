@@ -14,15 +14,18 @@
 // The host's commands, in bytes, words little-endian:
 //   W address count data...        store vectors; answers K and a checksum
 //   R address count                answers with the data
+//   C address count                reads vectors; answers K and their checksum
 //   G header prompt limit tokens   prompt and limit (16 bits each), then the prompt's tokens (16 bits each): runs the prompt and
 //                                  generates up to `limit` tokens. Answers T and a token for each, then D, five bytes of clocks since
 //                                  the command, and four bytes of architectural cycles
 //   S                              answers S, the error bits, and {memory ready, running, booted}
-//   X                              forget errors and boot again at the next G
-// The checksum is rotate-left-by-one and add, over the 32-bit words.
+//   X                              stops whatever runs, forgets errors and boots again at the next G; no answer
+// The checksum is rotate-left-by-one and add, over the 32-bit words. That of W covers what arrived, that of C what the memory holds.
+// When the bytes of a command stop coming for 2^TIMEOUT clocks, the board drops the command and answers E.
 
 module tang_board #(
-    parameter int DIVISOR = 33                           // clocks per bit of the host's link
+    parameter int DIVISOR = 33,                          // clocks per bit of the host's link
+    parameter int TIMEOUT = 26                           // log2 of the clocks to wait for the host's next byte
 ) (
     input  logic         clk,
     input  logic         reset,
@@ -324,13 +327,16 @@ module tang_board #(
     logic [7:0] h_byte, h_out;
     uart #(.DIVISOR(DIVISOR)) u_uart (.clk, .reset, .rx, .tx, .got(h_got), .got_data(h_byte), .put(h_put), .put_data(h_out), .room(h_room));
 
-    typedef enum logic [2:0] {COMMAND, ARGUMENTS, STORE, FETCH_, SEND, PROMPT, RUN, ANSWER} host_t;
+    typedef enum logic [3:0] {COMMAND, ARGUMENTS, STORE, FETCH_, SEND, ADD, PROMPT, RUN, ANSWER, ABORT} host_t;
     host_t h_state;
     logic [7:0] command;
     logic [5:0] have;                                                        // bytes of the arguments or of a vector
     logic [63:0] arguments;
     logic [31:0] h_left, sum, sum_next;
     logic h_asked, soft_reset, pending, ended;
+    logic listening;                                                         // the rest of a command is due
+    logic [TIMEOUT:0] silence;
+    logic [2:0] drained;                                                     // clocks without a memory request on its way
     logic [79:0] answer;
     logic [3:0] answer_left;
     logic [15:0] prompt_at;
@@ -341,7 +347,8 @@ module tang_board #(
     assign core_reset = reset | soft_reset;
     assign any_error = error != 0;
     assign lights = {any_error, running, booted, mem_present};
-    assign sum_next = {sum[30:0], sum[31]} + {h_byte, h_data[255-:24]};
+    assign sum_next = {sum[30:0], sum[31]} + (h_state == ADD ? h_data[31:0] : {h_byte, h_data[255-:24]});
+    assign listening = h_state == ARGUMENTS | h_state == STORE | h_state == PROMPT;
     always_ff @(posedge clk) begin
         h_put <= 1'b0;
         go <= 1'b0;
@@ -357,13 +364,12 @@ module tang_board #(
                     have <= '0;
                     sum <= '0;
                     case (h_byte)
-                        "W", "R", "G": h_state <= ARGUMENTS;
+                        "W", "R", "C", "G": h_state <= ARGUMENTS;
                         "S": begin
                             answer <= {56'd0, {5'd0, mem_present, running, booted}, error, "S"};
                             answer_left <= 4'd3;
                             h_state <= ANSWER;
                         end
-                        "X": soft_reset <= 1'b1;
                         default: ;
                     endcase
                 end
@@ -380,7 +386,7 @@ module tang_board #(
                         limit <= {h_byte, arguments[63:56]};
                         prompt_at <= '0;
                         h_asked <= 1'b0;
-                        h_state <= command == "W" ? STORE : command == "R" ? FETCH_ : PROMPT;
+                        h_state <= command == "W" ? STORE : command == "G" ? PROMPT : FETCH_;
                     end
                 end
             STORE: begin
@@ -403,8 +409,11 @@ module tang_board #(
                 end
             end
             FETCH_: begin
-                if (h_left == 0) h_state <= COMMAND;
-                else if (!h_asked) begin
+                if (h_left == 0) begin
+                    answer <= {40'd0, sum, "K"};
+                    answer_left <= 4'd5;
+                    h_state <= command == "C" ? ANSWER : COMMAND;
+                end else if (!h_asked) begin
                     h_request <= 1'b1;
                     h_write <= 1'b0;
                     h_asked <= 1'b1;
@@ -415,7 +424,7 @@ module tang_board #(
                     h_address <= h_address + 25'd1;
                     h_left <= h_left - 32'd1;
                     have <= '0;
-                    h_state <= SEND;
+                    h_state <= command == "C" ? ADD : SEND;
                 end
             end
             SEND:
@@ -426,6 +435,12 @@ module tang_board #(
                     have <= have + 6'd1;
                     if (have == 31) h_state <= FETCH_;
                 end
+            ADD: begin
+                sum <= sum_next;
+                h_data <= {32'd0, h_data[255:32]};
+                have <= have + 6'd1;
+                if (have == 7) h_state <= FETCH_;
+            end
             PROMPT: begin
                 if (h_got) begin
                     have <= have ^ 6'd1;
@@ -466,10 +481,27 @@ module tang_board #(
                     answer <= {8'd0, answer[79:8]};
                     answer_left <= answer_left - 4'd1;
                 end
+            ABORT: begin                                                     // until the answers to all reads are in
+                soft_reset <= 1'b1;
+                if (&drained) begin
+                    soft_reset <= 1'b0;
+                    h_state <= COMMAND;
+                end
+            end
             default: h_state <= COMMAND;
         endcase
+        silence <= listening & !h_got ? silence + 1'b1 : '0;
+        if (listening & silence[TIMEOUT]) begin
+            answer <= {72'd0, "E"};
+            answer_left <= 4'd1;
+            command <= "E";
+            h_state <= ANSWER;
+        end
+        if (h_got & h_byte == "X" & !listening) h_state <= ABORT;
+        drained <= h_state == ABORT & !h_request & !mem_valid & tag_wp == tag_rp & !got ? drained + 3'd1 : '0;
         if (reset) begin
             h_state <= COMMAND;
+            drained <= '0;
             h_request <= 1'b0;
             soft_reset <= 1'b0;
         end

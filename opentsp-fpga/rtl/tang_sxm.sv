@@ -19,13 +19,22 @@ module tang_sxm (
     delay #(.W(14), .N(3)) u_op (.clk, .d({start & !reset, op, param}), .q({start3, op3, param3}));
     logic [31:0][5:0] entry, value;                                          // {32 or more, lane}
     logic [191:0] maps[16];
+    logic [15:0] loaded;                                                     // since the restart; the others are the identity
+    logic [191:0] same;
+    for (genvar l = 0; l < 32; l++) begin : g_same
+        assign same[6*l+:6] = 6'(l);
+    end
     logic load5;
     logic [1:0] beat, beat5;
     always_ff @(posedge clk) begin
         start4 <= start3;
         load5 <= start4 & op4 == LOAD;
-        if (load5) maps[param4[3:0]] <= value;
-        if (start3) {op4, param4, entry} <= {op3, param3, maps[param3[3:0]]};
+        if (load5) begin
+            maps[param4[3:0]] <= value;
+            loaded[param4[3:0]] <= 1'b1;
+        end
+        if (start3) {op4, param4, entry} <= {op3, param3, loaded[param3[3:0]] ? maps[param3[3:0]] : same};
+        if (reset) loaded <= '0;
         beat <= start3 ? 2'd0 : beat + 2'd1;                                 // valid from clock 4
         beat5 <= beat;
     end

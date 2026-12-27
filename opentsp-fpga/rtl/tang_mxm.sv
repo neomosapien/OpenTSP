@@ -62,33 +62,33 @@ module tang_mxm (
     delay #(.W(1), .N(6)) u_last (.clk, .d(iw_last & !reset), .q(w_last));
 
     // -- products: {buffer, rows, installs that must be complete}
-    logic [12:0] job_fifo[4];
-    logic [2:0] job_wp, job_rp, x_wp;
-    logic [2:0] installs, installed;                                         // counters, modulo 8
+    logic [14:0] job_fifo[4];                                               // products count modulo 32: up to 25 can be in flight
+    logic [4:0] job_wp, job_rp, x_wp;
+    logic [4:0] installs, installed;                                         // counters, modulo 32
     logic [3:0] job_buffer;
     logic [5:0] job_rows;
-    logic [2:0] job_installs, beyond;                                        // beyond: installs complete since
+    logic [4:0] job_installs, beyond;                                        // beyond: installs complete since
     assign {job_buffer, job_rows, job_installs} = job_fifo[job_rp[1:0]];
     logic run, start;
     logic [4:0] r;
-    logic [1:0] id;                                                          // of the product in the engine
+    logic [4:0] id;                                                          // of the product in the engine
     logic [3:0] e_buffer;
     logic [5:0] e_rows;
     assign beyond = installed - job_installs;
-    assign start = job_rp != x_wp & !beyond[2] & (!run | r == 31);
+    assign start = job_rp != x_wp & !beyond[4] & (!run | r == 31);
     logic [2:0] job_fill;
     assign abc_room = job_fill < 3'd3;
     always_ff @(posedge clk) job_fill <= reset ? '0 : job_fill + 3'(abc_push) - 3'(start);
 
-    logic [3:0] ready;                                                       // the product's first row is out
+    logic [31:0] ready;                                                      // the product's first row is out
     logic [22:0] commits;                                                    // ABCs of the last cycles, newest first
     logic abc_now;
-    logic [1:0] newest;                                                      // the product of the newest ABC that has committed
+    logic [4:0] newest;                                                      // the product of the newest ABC that has committed
     assign acc_ready = ready[newest] & (!a_run | a_row == 31);
     logic done0;
     logic a_run;
     logic [4:0] a_row;
-    logic [1:0] done_id;
+    logic [4:0] done_id;
     always_ff @(posedge clk) begin
         if (iw_push) begin
             iw_fifo[iw_wp[1:0]] <= {3'b0, iw_group, fresh ? buffer + 4'd1 : buffer, fresh ? 2'd0 : rows[4:3]};
@@ -96,24 +96,24 @@ module tang_mxm (
             if (fresh) buffer <= buffer + 4'd1;
             rows <= fresh ? 6'd8 : rows + 6'd8;
             fresh <= 1'b0;
-            installs <= installs + 3'd1;
+            installs <= installs + 5'd1;
         end
         if (iw_take) row <= row + 3'd1;
         if (iw_last) iw_rp <= iw_rp + 3'd1;
-        if (w_last) installed <= installed + 3'd1;
+        if (w_last) installed <= installed + 5'd1;
         if (iw_fill == 0 | iw_last) age <= '0;
         else if (advance & !(&age)) age <= age + 4'd1;
 
         if (abc_push) begin
             job_fifo[job_wp[1:0]] <= {buffer, rows, installs};
-            job_wp <= job_wp + 3'd1;
+            job_wp <= job_wp + 5'd1;
             fresh <= 1'b1;
-            ready[job_wp[1:0]] <= 1'b0;
+            ready[job_wp] <= 1'b0;
         end
-        if (x_valid) x_wp <= x_wp + 3'd1;
+        if (x_valid) x_wp <= x_wp + 5'd1;
         if (start) begin
-            job_rp <= job_rp + 3'd1;
-            id <= job_rp[1:0];
+            job_rp <= job_rp + 5'd1;
+            id <= job_rp;
             e_buffer <= job_buffer;
             e_rows <= job_rows;
             run <= 1'b1;
@@ -126,7 +126,7 @@ module tang_mxm (
         abc_now <= (abc_now | abc_push) & !advance;
         if (advance) begin
             commits <= {commits[21:0], abc_now | abc_push};
-            if (commits[22]) newest <= newest + 2'd1;
+            if (commits[22]) newest <= newest + 5'd1;
         end
         if (reset) begin
             iw_wp <= '0;
@@ -143,7 +143,7 @@ module tang_mxm (
             ready <= '0;
             commits <= '0;
             abc_now <= 1'b0;
-            newest <= 2'd3;                                                  // no ABC yet: never ready
+            newest <= '1;                                                    // no ABC yet: never ready
         end
     end
 
@@ -175,20 +175,21 @@ module tang_mxm (
     logic [31:0] product;
     mxm_dot u_dot (.clk, .w(we), .x(xe), .r(product));
     logic p_valid, p_none;
-    logic [6:0] p_at;
+    logic [9:0] p_at;
     delay #(.W(1), .N(16)) u_valid (.clk, .d(run & !reset), .q(p_valid));
-    delay #(.W(8), .N(16)) u_at (.clk, .d({{1'b0, r} >= e_rows, id, r}), .q({p_none, p_at}));
+    delay #(.W(11), .N(16)) u_at (.clk, .d({{1'b0, r} >= e_rows, id, r}), .q({p_none, p_at}));
     assign done0 = p_valid & p_at[4:0] == 0;
-    assign done_id = p_at[6:5];
+    assign done_id = p_at[9:5];
 
     // -- accumulate: row k is read in clock 1 + k after acc_push, added from clock 4 + k and written in clock 13 + k
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] products[512];
+    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] products[1024];
     (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] sums[512];
     logic a_add;
     logic a_index;
-    logic [1:0] a_id;
+    logic [4:0] a_id;
     logic [31:0] p1, p2, s1, s2, ax, ay;
-    logic add3;
+    logic add3, known3, a_known;
+    logic [1:0] known;                                                       // accumulators written since the restart; others are zero
     always_ff @(posedge clk) begin
         if (acc_push) begin
             a_run <= 1'b1;
@@ -196,21 +197,26 @@ module tang_mxm (
             a_id <= newest;
             a_add <= acc_add;
             a_index <= acc_index;
+            a_known <= known[acc_index];
+            known[acc_index] <= 1'b1;
         end else if (a_run) begin
             a_row <= a_row + 5'd1;
             if (a_row == 31) a_run <= 1'b0;
         end
-        if (reset) a_run <= 1'b0;
-        if (p_valid) products[{2'b0, p_at}] <= p_none ? 32'd0 : product;
-        p1 <= products[{2'b0, a_id, a_row}];
+        if (reset) begin
+            a_run <= 1'b0;
+            known <= '0;
+        end
+        if (p_valid) products[p_at] <= p_none ? 32'd0 : product;
+        p1 <= products[{a_id, a_row}];
         p2 <= p1;
         ax <= p2;
         s1 <= sums[{3'b0, a_index, a_row}];
         s2 <= s1;
-        ay <= add3 ? s2 : 32'h8000_0000;                                     // x + -0 is x
+        ay <= add3 ? (known3 ? s2 : 32'd0) : 32'h8000_0000;             // x + -0 is x
         if (acc_valid) sums[{3'b0, acc_to, acc_lane}] <= acc_value;
     end
-    delay #(.W(1), .N(2)) u_add (.clk, .d(a_add), .q(add3));
+    delay #(.W(2), .N(2)) u_add (.clk, .d({a_add, a_known}), .q({add3, known3}));
     vxm_lane u_adder (.clk, .fn(6'd0), .t(4'd3), .d(4'd3), .x(ax), .y(ay), .m(32'd0), .r(acc_value));
     logic acc_to;
     delay #(.W(1), .N(12)) u_acc_valid (.clk, .d(a_run & !reset), .q(acc_valid));

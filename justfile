@@ -42,6 +42,7 @@ fpga-rtl:
     python3 opentsp-fpga/tests/test_rtl.py
     for kind in core cells board top; do bash opentsp-fpga/sim/build.sh "$work/sim" "$kind"; done
     export TANG_RTL_BUILD=$work/sim
+    python3 opentsp-fpga/tests/test_corners.py
     python3 opentsp-fpga/tests/test_random.py
     python3 opentsp-fpga/tests/test_board.py
 

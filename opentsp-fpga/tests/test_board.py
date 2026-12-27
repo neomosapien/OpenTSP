@@ -7,9 +7,11 @@ Needs Verilator and `cargo build --release -p tang-sim`. The build takes a minut
 directory with the output of sim/build.sh to use instead of a fresh build."""
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,7 +86,7 @@ class Board(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
 
     def test_host_tool(self):
-        board = tang.Board(f"sim:{self.tool('board')} {self.at('package/image.bin')} --serial", 0)
+        board = self.board()
         self.assertEqual(board.status(), (0, 4))
         spare = self.image["vectors"]
         data = bytes(range(256)) * 2
@@ -93,7 +95,40 @@ class Board(unittest.TestCase):
         self.assertEqual(list(board.generate(self.image["header"], PROMPT, COUNT)), self.tokens)
         self.assertEqual(list(board.generate(self.image["header"], PROMPT[:1], 1))[:1], self.first_token())
         self.assertEqual(board.status(), (0, 5))
-        board.line.process.stdin.close()
+
+    def board(self, *options, **settings):
+        board = tang.Board(f"sim:{self.tool('board')} {self.at('package/image.bin')} --serial {' '.join(map(str, options))}", 0, **settings)
+        self.addCleanup(board.line.process.stdout.close)
+        self.addCleanup(board.line.process.wait)
+        self.addCleanup(board.line.process.stdin.close)
+        return board
+
+    def test_a_lost_byte_costs_one_block(self):
+        spare, data = self.image["vectors"], bytes(range(256)) * 2
+        for lost in (0, 3, 9, 100, 520):                    # the command, the address, the data's first and later bytes, the last
+            with self.subTest(lost=lost):
+                board = self.board("--lose", lost, timeout=5)
+                board.load(data, spare)
+                self.assertEqual(board.fetch(spare, 16), data)
+
+    def test_the_memory_is_checked(self):
+        spare, data = self.image["vectors"], bytes(range(256)) * 2
+        with open(self.at("package/image.bin"), "rb") as f:
+            self.assertEqual(self.board().holds(0, 64), tang.checksum(f.read(64 * 32)))
+        board = self.board("--stuck", spare + 5)
+        self.assertTrue(board.store(spare, data))           # what arrives is right
+        with self.assertRaisesRegex(MemoryError, f"first at vector {spare}"):
+            board.load(data, spare)
+
+    def test_a_run_can_be_stopped(self):
+        board = self.board()
+        for wait in (0.3, 1.1):
+            board.line.write(b"G" + struct.pack("<IHHH", self.image["header"], 1, 50, PROMPT[0]))
+            time.sleep(wait)
+            self.assertEqual(board.recover(), (0, 4))
+        board.line.write(b"G" + struct.pack("<IHHH", self.image["header"], 2, 50, PROMPT[0]))
+        self.assertEqual(board.receive(1), b"E")            # the prompt's second token does not come
+        self.assertEqual(list(board.generate(self.image["header"], PROMPT[:1], 1)), self.first_token())
 
     def first_token(self):
         iss = run(SIM, PROFILE, self.at("package"), 1, PROMPT[0])

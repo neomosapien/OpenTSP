@@ -7,6 +7,10 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "host"))
+
+from tang import checksum                                                               # noqa: E402
+
 INDEX = {None: 0, "position": 1, "token": 2}
 VECTOR = 32
 
@@ -58,7 +62,8 @@ def main(package):
     with open(os.path.join(package, "image.bin"), "wb") as f:
         f.write(data + text)
     with open(os.path.join(package, "image.json"), "w") as f:
-        json.dump({"header": header, "positions": p["positions"], "vectors": len(data + text) // VECTOR}, f)
+        json.dump({"header": header, "positions": p["positions"], "vectors": len(data + text) // VECTOR,
+                   "checksum": checksum(data + text)}, f)
 
 
 if __name__ == "__main__":

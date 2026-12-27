@@ -2,10 +2,11 @@
 // Runs the board's logic from its serial line, with a model of the DDR memory behind the vector port.
 //   board IMAGE HEADER [OPTIONS] COUNT TOKEN...     generates COUNT tokens
 //   board IMAGE --serial [OPTIONS]                  connects the serial line to standard input and output, for host/tang.py
-// Options: --efficiency PERCENT, --latency CLOCKS, --seed N, --flip VECTOR, --expect TOKEN,TOKEN...
+// Options: --efficiency PERCENT, --latency CLOCKS, --seed N, --flip VECTOR, --stuck VECTOR, --lose BYTE, --expect TOKEN,TOKEN...
 // The memory accepts a request in PERCENT of the clocks at random and answers reads in order after CLOCKS. In the first form, a few
 // vectors are written and read back over the serial line before the run, past the end of the image. --flip inverts bit 6 of byte 1 of
-// a vector of the image, for an adverse control of --expect.
+// a vector of the image, for an adverse control of --expect; --stuck does so whenever the vector is written. --lose drops one byte that
+// the host sends, counted from zero.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +35,7 @@ static Board* top;
 static std::vector<uint8_t> memory;
 static uint32_t noise = 1, percent = 75, latency = 40;
 static uint64_t now = 0, reads = 0, writes = 0;
+static long stuck = -1, lose = -1;
 struct Read { uint64_t at; std::vector<uint8_t> data; };
 static std::deque<Read> reading;
 static std::deque<uint8_t> to_board, from_board;
@@ -88,10 +90,13 @@ static void clock_() {
     top->eval();
     if (top->mem_valid && top->mem_ready) {
         uint64_t a = (uint64_t)top->mem_address * 32;
-        if (a + 32 > memory.size()) { printf("address %x is outside the memory\n", (unsigned)top->mem_address); exit(1); }
-        if (top->mem_write) {
+        if (a + 32 > memory.size() && lose >= 0) {                           // a lost byte may turn anything into an address
+            if (!top->mem_write) reading.push_back({now + latency, std::vector<uint8_t>(32)});
+        } else if (a + 32 > memory.size()) { printf("address %x is outside the memory\n", (unsigned)top->mem_address); exit(1); }
+        else if (top->mem_write) {
             const uint8_t* d = (const uint8_t*)top->mem_data.data();
             for (int i = 0; i < 32; i++) if (top->mem_bytes >> i & 1) memory[a + i] = d[i];
+            if (top->mem_address == stuck) memory[a + 1] ^= 0x40;
             writes++;
         } else {
             reading.push_back({now + latency, {memory.begin() + a, memory.begin() + a + 32}});
@@ -124,20 +129,22 @@ static void expect(const char* what, uint64_t got, uint64_t want) {
     if (got != want) { printf("%s: %llx, expected %llx\nFAILED\n", what, (unsigned long long)got, (unsigned long long)want); exit(1); }
 }
 
-// Standard input and output are the serial line. Time stands still while nothing runs and nothing arrives.
+// Standard input and output are the serial line. Time stands still when nothing has happened for longer than the board waits for a byte.
 static int bridge() {
+    const uint64_t still = 20000;
+    long received = 0;
     uint64_t busy = now;
     bool open = true;
     while (true) {
-        if (now % 1024 == 0 || now - busy > 1000) {
+        if (now % 1024 == 0 || now - busy > still) {
             pollfd p{0, POLLIN, 0};
-            bool idle = now - busy > 1000;
+            bool idle = now - busy > still;
             if (idle && !open) return 0;
             if (open && poll(&p, 1, idle ? -1 : 0) > 0) {
                 uint8_t buffer[4096];
                 ssize_t n = read(0, buffer, sizeof buffer);
                 if (n <= 0) open = false;
-                else to_board.insert(to_board.end(), buffer, buffer + n);
+                else for (ssize_t i = 0; i < n; i++) if (received++ != lose) to_board.push_back(buffer[i]);
                 busy = now;
             }
         }
@@ -162,6 +169,8 @@ int main(int argc, char** argv) {
         else if (a == "--latency") latency = atoi(argv[++i]);
         else if (a == "--seed") noise = atoi(argv[++i]) * 2654435761u | 1;
         else if (a == "--flip") flip = atol(argv[++i]);
+        else if (a == "--stuck") stuck = atol(argv[++i]);
+        else if (a == "--lose") lose = atol(argv[++i]);
         else if (a == "--expect") expected = argv[++i];
         else if (a == "--serial") pipe = true;
         else args.push_back(a);

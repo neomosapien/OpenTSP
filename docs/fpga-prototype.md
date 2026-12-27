@@ -239,7 +239,8 @@ These are board logic, outside the OpenTSP chip ([`tang_board.sv`](../opentsp-fp
 - **The DMA engine** has one channel in and one out. A transfer is a base address and up to four nested loops, plus offsets for the layer, the position or the token, and an optional byte lane for writes. Weights are stored in the order the program consumes them, so reads are sequential.
 - **The sequencer** runs a boot list once, then a prompt list or a generate list for each position. It loads the queue images, restarts the core and starts the transfers. `pick` returns the token, which it feeds back and sends to the host.
 - **The embedding row** is fetched by using the token number as a row index. This address calculation happens on the FPGA, not on the host CPU.
-- **The host link** is a UART at 3 Mbaud with five commands: write, read, generate, status, reset. [`tang.py`](../opentsp-fpga/host/tang.py) uses it. During generation only token numbers cross it.
+- **The host link** is a UART at 3 Mbaud with six commands: write, read, checksum of the memory, generate, status, reset. [`tang.py`](../opentsp-fpga/host/tang.py) uses it. During generation only token numbers cross it.
+- **Lost bytes and stopped runs.** The board drops a command whose bytes stop coming for 0.7 s and says so. A reset is accepted at any other time; it waits until the answers to all memory reads are in, so nothing old reaches the next run. The host compares what DDR holds with the image after loading and before each run.
 
 ## 7. The matrix loop
 
@@ -363,7 +364,7 @@ The control logic is the limit, not the arithmetic. **These are upper bounds:** 
 
 A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh). The board build does not pass the floorplan to Gowin EDA yet: its constraints need the block names that Gowin's own synthesis gives, so for now its placer works freely.
 
-If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
+If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. **This reserve ends at 75 MHz,** about 37 tokens/s: DDR3 needs a memory clock of [at least 300 MHz](https://ez.analog.com/dsp/sharc-processors/adsp-sc5xxadsp-215xx/a/documents/do9679/what-is-the-minimum-dclk-frequency-supported-for-various-ddr-modes-on-adsp-sc58x-adsp-2158x) in its normal mode (S), and the core runs at a quarter of it. Below that the core would need a clock of its own, with asynchronous FIFOs at the memory port of `board/top.sv`; that is not built. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
 
 ## 10. Verification
 
@@ -374,16 +375,17 @@ If the design does not reach its clock, the reserve is a **lower core clock** fo
 | Queue generators | Order and cycle of every operation of the program | A separate reading of the text in Python | Passes |
 | Core | SRAM after each of the program's stages, with and without gaps in the ingress data | ISS dump, bit for bit | Passes |
 | Random programs | SRAM after each stage of [random programs](../opentsp-fpga/tests/test_random.py): every supported vector operation in every type, all conversions, chained operands, loop nests, maps, shifts, matrix products and host transfers | ISS dump, bit for bit | Passes |
+| Corner programs | SRAM after each stage of [legal programs](../opentsp-fpga/tests/test_corners.py) that fill the core's counters: many products in flight, installs that overtake them, waits of more than 2^17 and 2^19 cycles, and state that a restart must clear | ISS dump, bit for bit | Passes |
 | Gowin primitives | The same core and unit checks on the cells that the board build instantiates | As above | Passes, with stand-in cells |
 | Stream word reuse | No result replaces a word that still has a reader, for any delay | Checker in the simulated core | Passes |
 | Board logic | Prompt to tokens over the serial line, for several memory speeds; also through `board/top.sv` | ISS tokens | Passes |
-| Host tool | Load, generate and status against the simulated board | ISS tokens | Passes |
+| Host tool | Load, generate and status against the simulated board; a lost byte, a memory fault and a stopped run | ISS tokens, and the data itself | Passes |
 
 Most levels also have an adverse control that must be caught: an injected wrong result in each arithmetic unit, a flipped bit in the reference dump, a damaged weight in the image, a late stream on the ISS.
 
 **What these checks do not cover:**
 
-- **Every program.** Random programs reach about 900 combinations of operation, type and chaining, but not all timings. They found one error that the TinyStories program does not trigger: two different transcendental functions could overlap when a lane operation was issued between them. The core is compared only at stage ends, not in every cycle.
+- **Every program.** Random programs reach about 900 combinations of operation, type and chaining, but not all timings. They found one error that the TinyStories program does not trigger: two different transcendental functions could overlap when a lane operation was issued between them. A review of the RTL then found five more that random programs had missed, now the corner programs. The core is compared only at stage ends, not in every cycle.
 - **Conformance.** The vectors of [platform.md §7.1](../opentsp-arch-spec/docs/platform.md#71-rtl-conformance) have not been run on it.
 - **Vendor models.** The Gowin cells, PLL and DDR3 controller are stand-ins written for this project.
 
@@ -398,6 +400,7 @@ Most levels also have an adverse control that must be caught: an injected wrong 
   - MXM: i8 and other types than f16 weights; planes other than 0; the separate load and install of weights; i32 accumulation
   - SRAM: `Gather`, `Scatter`, `SetSegment`
   - Control: `IfetchM`, `Sync`, `Notify`, `HostWait`, `SetVL`, `Config`, and several instructions in one parcel
+- **Stage length.** A stage must end before cycle 2^20; the scheduler refuses a longer one. The longest, `head`, has 804,547 cycles.
 - **No waiting instructions.** An instruction that the architecture would hold until its queue or path is free is not supported; a schedule avoids it. One `Ifetch` at a time may be open per queue.
 - **No chip-to-chip links.** The schema requires at least one, so the profile declares them, but programs that use them are unsupported.
 - **Diagnostics are the simulator's job.** `tang-sim` runs every stage on the ISS and reports any diagnostic. A program should pass there before it is loaded.
