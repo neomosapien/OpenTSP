@@ -359,7 +359,7 @@ The open-source packer counts 100 K LUTs for the prototype alone, because it use
 | Stream registers and SRAM | 245 |
 | SXM | 267 |
 
-The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
+The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known, because the open-source tools cannot place it (above; two reduced versions gave no usable placement either), and their timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
 A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh). The board build does not pass the floorplan to Gowin EDA yet: its constraints need the block names that Gowin's own synthesis gives, so for now its placer works freely.
 
