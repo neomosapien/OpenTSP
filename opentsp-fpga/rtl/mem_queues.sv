@@ -29,14 +29,13 @@ module mem_queues (
     localparam int NQ = 6, NP = 12;                                          // path = {slice, write}
 
     // -- the text
-    logic open, u_valid, none_left, take;
-    logic [2:0] open_q, q;
-    logic [7:0] open_at;
+    logic open, u_valid, is_nop, u_record, none_left, take;
+    logic [2:0] q;
     logic [31:0] u;
     logic [NQ-1:0][7:0] written;
     iq_store #(.NQ(NQ)) u_iq (.clk, .reset, .restart, .load_valid, .load_queue, .load_unit, .load_ready, .text_valid(1'b0), .text_queue('0),
-                              .text_unit('0), .open, .queue(open_q), .at(open_at), .unit_valid(u_valid), .unit_data(u), .none_left,
-                              .take, .written);
+                              .text_unit('0), .open, .queue(q), .at(rd[q]), .unit_valid(u_valid), .unit_data(u), .unit_nop(is_nop),
+                              .unit_record(u_record), .none_left, .take, .written);
 
     // -- per path
     logic [NP-1:0] active, waiting, side, first, due;                        // side: which descriptor runs
@@ -52,15 +51,17 @@ module mem_queues (
     // -- the decoder
     logic [NQ-1:0][7:0] rd;
     logic [NQ-1:0] blocked, blocked_path;
-    logic [NQ-1:0] want;
+    logic [NQ-1:0] behind, want;                                             // behind: there is text to read; a clock late
     logic [T-1:0] c_last[8], c_nops[8];                                      // per queue: cycle of the last dispatch, NOPs since
     logic [NQ-1:0] fresh;                                                    // neither is set yet
-    logic busy;                                                              // the reader is on queue q
+    logic busy, reading;                                                     // the reader is on queue q; its text is there
+    logic [1:0] q_waiting, q_side;                                           // of its two paths, a clock late
     logic [T-1:0] t_last, nops;
     logic have_high;
     logic [31:0] high;
     logic building;                                                          // a descriptor is open
     logic [3:0] b_path;
+    logic b_side;
     logic [1:0] level;
     logic any_field;
     logic [1:0] field;                                                       // the last field written in this level
@@ -71,16 +72,15 @@ module mem_queues (
     logic [3:0] b_one, b_near;
 
     for (genvar i = 0; i < NQ; i++) begin : g_want
-        assign want[i] = rd[i] != written[i] & !(blocked[i] & waiting[{3'(i), blocked_path[i]}]);
+        assign want[i] = behind[i] & !(blocked[i] & waiting[{3'(i), blocked_path[i]}]);
     end
 
-    logic is_nop, is_high, is_ref, is_record, same_level;
+    logic is_high, is_ref, is_record, same_level;
     logic [5:0] opcode;
     logic [1:0] f;
     logic [15:0] value;
     assign opcode = high[27:22];
     assign is_high = u[30:28] == 3'd1;
-    assign is_nop = u[30:16] == 0;
     assign is_ref = opcode[5:1] == 0;
     assign value = u[31:16];
     always_comb begin
@@ -102,13 +102,13 @@ module mem_queues (
     logic whole, level_we, close, leave, stuck;
     logic [3:0] path;
     assign path = {q, opcode[0]};
-    assign whole = busy & u_valid & have_high;
-    assign stuck = whole & is_ref & !building & waiting[path];
+    assign whole = reading & u_valid & have_high;
+    assign stuck = whole & is_ref & !building & q_waiting[opcode[0]];
     // a record that does not come next ends the descriptor
-    assign close = busy & building & ((none_left & !have_high) | (u_valid & !have_high & !(is_high & u[27:26] == 0 & u[25:22] >= 5)));
+    assign close = reading & building & !have_high & (none_left | (u_valid & !u_record));
     assign level_we = close | (whole & building & is_record & !same_level);
-    assign take = busy & u_valid & !stuck & !close;
-    assign leave = busy & !building & (stuck | none_left) & !(have_high & !stuck);
+    assign take = reading & u_valid & !stuck & !close;
+    assign leave = reading & !building & (stuck | none_left) & !(have_high & !stuck);
 
     logic [15:0] at_least_one;
     assign at_least_one = value == 0 ? 16'd1 : value;
@@ -126,9 +126,7 @@ module mem_queues (
     end
     logic start;
     assign start = !busy & any_want;
-    assign open = start;
-    assign open_q = pick;
-    assign open_at = rd[pick];
+    assign open = busy & !reading;                                           // the clock after the start
 
     // the memory of the loop levels, {path, side, level}: distance, iterations, stream step, step
     (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [48:0] levels[128];
@@ -136,7 +134,7 @@ module mem_queues (
     logic [6:0] lv_ra;
     logic [48:0] lv;
     always_ff @(posedge clk) begin
-        if (level_we) levels[{b_path, !side[b_path], level}] <= {reach, iters, sstep, step};
+        if (level_we) levels[{b_path, b_side, level}] <= {reach, iters, sstep, step};
         lv <= levels[lv_ra];
     end
 
@@ -150,7 +148,7 @@ module mem_queues (
     logic [T-1:0] t1;
     logic [16:0] index1;
     logic [15:0] index[64];
-    logic advance, unknown, filler, finished, closing;
+    logic advance, unknown, unknown1, filler, finished, closing;
     logic [3:0] since;
     logic [NP-1:0] rest, idle_waiting, grant;
     logic any_due;
@@ -167,19 +165,21 @@ module mem_queues (
     assign rest = due & ~(grant & {NP{out_ready}});
     assign idle_waiting = ~active & waiting;
     // one waiting loop at a time becomes active, in the clock after it is chosen
-    logic [3:0] pa, pa_next;
-    logic activate, any_waiting;
+    logic [3:0] pa_next;
+    logic [NP-1:0] chosen, starts;                                           // starts: a bit for the path whose loop becomes active
+    logic [3:0] w_one0, w_near0;
     logic [T-1:0] w_at0;
-    pick #(.N(NP)) u_waiting (.v(idle_waiting), .d('0), .any(any_waiting), .more(), .index(pa_next), .first(), .y());
+    pick #(.N(NP)) u_waiting (.v(idle_waiting), .d('0), .any(), .more(), .index(pa_next), .first(chosen), .y());
     always_ff @(posedge clk) begin
-        activate <= any_waiting & !activate & !restart & !reset;
-        pa <= pa_next;
+        starts <= starts != 0 | restart | reset ? '0 : chosen;
+        w_one0 <= w_one[pa_next];
+        w_near0 <= w_near[pa_next];
         w_at0 <= w_at[pa_next];
     end
     logic hold;                                                              // soon0, one clock later
-    assign unknown = |idle_waiting | hold | busy | any_want;
-    assign finished = !unknown & active == 0 & !v1;
-    assign advance = running & !more & !soon0 & !unknown & out_ready;
+    assign unknown = |idle_waiting | busy | any_want;                        // when it rises, `hold` covers the first clock
+    assign finished = !unknown1 & !hold & active == 0 & !v1;
+    assign advance = running & !more & !soon0 & !unknown1 & !hold & out_ready;
     assign filler = running & since == 15 & !any_due & out_ready;
     assign closing = running & finished & !any_due & out_ready & !filler;
 
@@ -189,9 +189,15 @@ module mem_queues (
         if (start) begin
             busy <= 1'b1;
             q <= pick;
-            t_last <= fresh[pick] ? '1 : c_last[pick];                       // the cycle before the first
-            nops <= fresh[pick] ? '0 : c_nops[pick];
-            fresh[pick] <= 1'b0;
+        end
+        reading <= busy;
+        for (int i = 0; i < NQ; i++) behind[i] <= rd[i] != written[i];
+        q_waiting <= {waiting[{q, 1'b1}], waiting[{q, 1'b0}]};
+        q_side <= {side[{q, 1'b1}], side[{q, 1'b0}]};
+        if (open) begin
+            t_last <= fresh[q] ? '1 : c_last[q];                             // the cycle before the first
+            nops <= fresh[q] ? '0 : c_nops[q];
+            fresh[q] <= 1'b0;
             have_high <= 1'b0;
             building <= 1'b0;
         end
@@ -208,8 +214,9 @@ module mem_queues (
             if (is_ref) begin
                 building <= 1'b1;
                 b_path <= path;
+                b_side <= !q_side[opcode[0]];
                 w_at[path] <= t_new;
-                bases[{path, !side[path]}] <= {u[31:26], high[7:0]};
+                bases[{path, !q_side[opcode[0]]}] <= {u[31:26], high[7:0]};
                 level <= '0;
                 any_field <= 1'b0;
                 reach <= 19'd1;
@@ -249,6 +256,7 @@ module mem_queues (
         end
         if (leave) begin
             busy <= 1'b0;
+            reading <= 1'b0;
             c_last[q] <= t_last;
             c_nops[q] <= nops;
             blocked[q] <= stuck;
@@ -259,19 +267,19 @@ module mem_queues (
         if (!whole & take & !is_high & !is_nop) error <= 1'b1;
 
         // -- the running loops
-        if (activate) begin
-            active[pa] <= 1'b1;
-            waiting[pa] <= 1'b0;
-            side[pa] <= !side[pa];
-            first[pa] <= 1'b1;
-            last[pa] <= w_one[pa];
-            zero[pa] <= 4'b1111;
-            near[pa] <= w_near[pa];
-            one[pa] <= w_one[pa];
-        end
         for (int p = 0; p < NP; p++) begin
+            if (starts[p]) begin
+                active[p] <= 1'b1;
+                waiting[p] <= 1'b0;
+                side[p] <= !side[p];
+                first[p] <= 1'b1;
+                last[p] <= w_one0;
+                zero[p] <= 4'b1111;
+                near[p] <= w_near0;
+                one[p] <= w_one0;
+            end
             if (v1 & p1 == 4'(p)) at[p] <= t1 + T'(lv[48:30]);
-            else if (activate & pa == 4'(p)) at[p] <= w_at0;
+            else if (starts[p]) at[p] <= w_at0;
             if (grant[p] & out_ready) begin
                 if (ends[p]) active[p] <= 1'b0;
                 first[p] <= 1'b0;
@@ -290,7 +298,9 @@ module mem_queues (
 
         if (reset | restart) begin
             busy <= 1'b0;
+            reading <= 1'b0;
             building <= 1'b0;
+            behind <= '1;
             rd <= '0;
             blocked <= '0;
             active <= '0;
@@ -312,6 +322,7 @@ module mem_queues (
     always_ff @(posedge clk) begin
         v1 <= issue & !ends[p0] & !restart;
         hold <= issue & soon0;
+        unknown1 <= unknown;
         p1 <= p0;
         k1 <= k0;
         t1 <= now;
@@ -332,6 +343,7 @@ module mem_queues (
         if (reset | restart) begin
             v1 <= 1'b0;
             hold <= 1'b0;
+            unknown1 <= 1'b1;
             now <= '1;
             now1 <= '0;
             due <= '0;

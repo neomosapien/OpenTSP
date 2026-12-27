@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The events of one queue generator, in time order, as the issue stage sees them. Each entry waits `w` cycles after the one before.
 // `due` holds while the first entry is an event of the current cycle; `ok` says that the cycle may end once that event is taken.
+//
+// `take` and `advance` come late in a clock. The next state is therefore computed for each of their values, and they only select.
 
 module event_head #(
     parameter int W = 32,
+    parameter int C = 1,                                 // classes of events
     parameter int DEPTH = 16
 ) (
     input  logic         clk,
@@ -13,8 +16,11 @@ module event_head #(
     input  logic [3:0]   in_wait,
     input  logic [W-1:0] in_data,
     output logic         in_ready,
-    output logic         due,
+    output logic [C-1:0] due,                            // a bit per class
     output logic [W-1:0] data,
+    output logic [W-1:0] n_data,                         // of the entry after it
+    input  logic [C-1:0] h_class,                        // the classes of `data` and `n_data`
+    input  logic [C-1:0] n_class,
     input  logic         take,                           // the event is issued
     output logic         ok,
     output logic         done,                           // no event will follow
@@ -36,28 +42,35 @@ module event_head #(
     logic [1:0] n_kind, h_kind;
     logic [3:0] n_wait;
     logic [4:0] count, total;                            // cycles until the head is due; with the next entry's
-    logic [W-1:0] n_data;
-    logic n_zero, zero;                                  // the wait of the next entry, and of the head, is zero
+    logic n_zero, n_one, zero;                           // the wait of the next entry, and of the head, is zero; or one
     assign done = h_valid & h_kind == END;
     logic follow;                                        // the entry after the first may start waiting now
     assign follow = n_valid & (!n_zero | n_kind == END);
     assign ok = h_valid & (h_kind == END | !zero | (follow & take));
 
-    logic shift, pull;
-    assign shift = n_valid & (!h_valid | take | (h_kind == WAIT & !count[4]));
-    assign pull = fill != 0 & (!n_valid | shift);
-    assign total = count + {1'b0, n_wait};               // the head's count is zero when it is taken
-    // the head's next state, if the cycle ends (a) and if it does not (b): `advance` comes last
-    logic [4:0] count_a, count_b;
-    logic zero_a, zero_b, due_a, due_b, event_next;
-    assign event_next = shift ? n_kind == EVENT : h_valid & h_kind == EVENT & !take;
+    logic join_, pull;                                   // the next entry becomes the head without an event taken
+    assign join_ = n_valid & (!h_valid | (h_kind == WAIT & !count[4]));
+    assign pull = wp != rp & (!n_valid | join_ | take);
+    assign total = count + {1'b0, n_wait};
+    // the head's next state: [advance], for an event that is taken (its count is zero) and otherwise
+    logic [1:0][4:0] count_t, count_n;
+    logic [1:0] zero_t, zero_n;
+    logic [1:0][C-1:0] due_t, due_n;
+    logic [C-1:0] class_t, class_n;
     always_comb begin
-        count_b = shift ? total : count;
-        zero_b = shift ? total == 0 : zero;
-        count_a = shift ? total - 5'd1 : zero ? count : count - 5'd1;
-        zero_a = shift ? total == 1 : zero | count == 1;
-        due_a = event_next & zero_a;
-        due_b = event_next & zero_b;
+        class_t = n_valid & n_kind == EVENT ? n_class : '0;
+        class_n = join_ ? (n_kind == EVENT ? n_class : '0) : h_valid & h_kind == EVENT ? h_class : '0;
+        count_t[0] = n_valid ? {1'b0, n_wait} : 5'd0;
+        count_t[1] = n_valid ? {1'b0, n_wait} - 5'd1 : 5'd0;
+        zero_t = n_valid ? {n_one, n_zero} : 2'b11;
+        count_n[0] = join_ ? total : count;
+        count_n[1] = join_ ? total - 5'd1 : zero ? count : count - 5'd1;
+        zero_n[0] = join_ ? total == 0 : zero;
+        zero_n[1] = join_ ? total == 1 : zero | count == 1;
+        for (int a = 0; a < 2; a++) begin
+            due_t[a] = zero_t[a] ? class_t : '0;
+            due_n[a] = zero_n[a] ? class_n : '0;
+        end
     end
     always_ff @(posedge clk) begin
         if (in_valid) fifo[wp[A-1:0]] <= {in_kind, in_wait, in_data};
@@ -65,24 +78,23 @@ module event_head #(
         if (pull) begin
             {n_kind, n_wait, n_data} <= f;
             n_zero <= f[W+3:W] == 0;
+            n_one <= f[W+3:W] == 1;
             rp <= rp + 1'b1;
         end
         if (pull) n_valid <= 1'b1;
-        else if (shift) n_valid <= 1'b0;
+        else if (join_ | take) n_valid <= 1'b0;
         if (!h_valid | h_kind == WAIT | take) data <= n_data;
-        if (shift) begin
-            h_valid <= 1'b1;
-            h_kind <= n_kind;
-        end else if (take) h_valid <= 1'b0;
-        count <= advance ? count_a : count_b;
-        zero <= advance ? zero_a : zero_b;
-        due <= advance ? due_a : due_b;
+        if (join_ | take) h_kind <= n_kind;
+        h_valid <= take ? n_valid : h_valid | join_;
+        count <= take ? (advance ? count_t[1] : count_t[0]) : advance ? count_n[1] : count_n[0];
+        zero <= take ? (advance ? zero_t[1] : zero_t[0]) : advance ? zero_n[1] : zero_n[0];
+        due <= take ? (advance ? due_t[1] : due_t[0]) : advance ? due_n[1] : due_n[0];
         if (restart) begin
             wp <= '0;
             rp <= '0;
             n_valid <= 1'b0;
             h_valid <= 1'b0;
-            due <= 1'b0;
+            due <= '0;
             count <= '0;
             zero <= 1'b1;
         end

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The instruction text of a group of queues: 128 units of 32 bits per queue, twice, so that the next stage loads while one runs.
-// A reader streams the units of one queue, one per clock after two clocks of latency.
+// A reader streams the units of one queue, one per clock after two clocks of latency. The reader decides late in a clock whether it
+// takes a unit, so everything here that depends on `take` has it as the last selection.
 
 module iq_store #(
     parameter int NQ = 6,
@@ -18,13 +19,15 @@ module iq_store #(
     input  logic          text_valid,
     input  logic [QB-1:0] text_queue,
     input  logic [31:0]   text_unit,
-    // the reader: `open` starts at unit `at` of `queue`; `take` consumes the offered unit
+    // the reader: `open` starts at unit `at` of `queue`, which stays until the next one; `take` consumes the offered unit
     input  logic          open,
     input  logic [QB-1:0] queue,
     input  logic [7:0]    at,
     output logic          unit_valid,
     output logic [31:0]   unit_data,
-    output logic          none_left,                     // everything written so far has been taken
+    output logic          unit_nop,                      // it is a NOP, or a record of a reference's loops
+    output logic          unit_record,
+    output logic          none_left,                     // everything written has been taken; a clock late, and so is what is written
     input  logic          take,
     output logic [NQ-1:0][7:0] written                   // units written to the running side, modulo 256
 );
@@ -57,38 +60,41 @@ module iq_store #(
     end
 
     // Two units may be on their way when the consumer stops, so four registers catch them.
-    logic [QB-1:0] q;
-    logic [7:0] next, taken;
+    logic [7:0] next, taken, end_;
     logic [1:0] coming;                                  // reads in the RAM's two stages
-    logic [31:0] ram, out;
-    logic [3:0][31:0] fifo;
-    logic [2:0] count;
-    logic issue;
-    logic [2:0] room;
-    assign room = count + 3'(coming[0]) + 3'(coming[1]);                     // without `take`, which is known late
-    assign issue = next != written[q] & room < 4 & !open;
-    assign unit_valid = count != 0;
-    assign unit_data = fifo[0];
-    assign none_left = taken == written[q];
-    logic [2:0] after;
-    assign after = count - 3'(take);
+    logic [31:0] ram;
+    logic [33:0] out;                                    // {record, NOP, unit}
+    logic [3:0][33:0] fifo;
+    logic [4:0] have;                                    // one bit is set: the number of units
+    logic [4:0][33:0] ahead;                             // the FIFO and an empty place
+    logic [6:0] near;                                    // `have` with a zero on either side
+    assign ahead = {34'b0, fifo};
+    assign near = {1'b0, have, 1'b0};
+    logic issue, room;
+    assign room = have[0] | have[1] | (have[2] & !(&coming)) | (have[3] & coming == 0);
+    assign issue = next != end_ & room & !open;
+    assign unit_valid = !have[0];
+    assign {unit_record, unit_nop, unit_data} = fifo[0];
     always_ff @(posedge clk) begin
-        ram <= mem[{side, q, next[6:0]}];
-        out <= ram;
+        end_ <= written[queue];
+        ram <= mem[{side, queue, next[6:0]}];
+        out <= {ram[30:26] == 5'b00100 & (ram[25] | (ram[24] & (ram[23] | ram[22]))), ram[30:16] == 0, ram};
         coming <= {coming[0], issue};
         if (issue) next <= next + 8'd1;
-        if (take) begin
-            taken <= taken + 8'd1;
-            fifo <= {32'b0, fifo[3:1]};
+        if (take) taken <= taken + 8'd1;
+        none_left <= taken == end_ & !take & !open;
+        for (int i = 0; i < 4; i++) begin
+            if (take) fifo[i] <= coming[1] & have[i+1] ? out : ahead[i+1];
+            else if (coming[1] & have[i]) fifo[i] <= out;
         end
-        if (coming[1]) fifo[after[1:0]] <= out;
-        count <= after + 3'(coming[1]);
+        for (int i = 0; i < 5; i++)
+            if (take) have[i] <= coming[1] ? near[i+1] : near[i+2];
+            else have[i] <= coming[1] ? near[i] : near[i+1];
         if (open) begin
-            q <= queue;
             next <= at;
             taken <= at;
             coming <= '0;
-            count <= '0;
+            have <= 5'd1;
         end
     end
 endmodule
