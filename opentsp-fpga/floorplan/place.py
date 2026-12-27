@@ -22,17 +22,17 @@ def lane_position(byte, rows):
 
 
 def wanted(name):
-    """(column, row) for a block RAM. Yosys splits a memory by bits: 18 to a DPX9B, 36 to an SDPX9B or SPX9."""
-    piece = int(name.rsplit(".", 1)[1])
+    """(column, row) for a block RAM. ram.sv and Yosys split a memory by bits: 18 to a block of 1024 words, 36 to one of 512."""
+    piece = int((re.findall(r"g_part\[(\d+)\]", name) or [name.rsplit(".", 1)[1]])[0])
     if ".u_store.g_bank" in name:
         return lane_position((18 * piece + 9) / 8, (45, 63))
     if ".u_store.g_group" in name:
         return lane_position((36 * piece + 18) / 8, (27, 81))
-    if ".u_mxm.weights" in name:
+    if ".u_mxm.u_weights" in name:
         return lane_position(min((36 * piece + 18) / 16, 31), (45, 63))
     if ".u_mxm." in name:
         return 106, 54
-    if ".ingress" in name or ".egress" in name:
+    if ".u_ingress" in name or ".egress" in name:
         return 16, 45 if piece < 4 else 63
     if ".u_func." in name:
         return 106, 99

@@ -1,5 +1,6 @@
 mux.sv
 mul.sv
+ram.sv
 mxm_dot.sv
 vxm_lane.sv
 vxm_func.sv

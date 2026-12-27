@@ -16,7 +16,7 @@ options=(-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENA
 flags="-O2 -DDIVISOR=8"
 case $kind in
     core) top=tang_core; main=core.cpp; options+=(-DTANG_CHECK -I"$here") ;;
-    cells) top=tang_core; main=core.cpp; options+=(-DTANG_CHECK -DGOWIN -I"$here"); files+=("$here/gowin_cells.sv") ;;
+    cells) top=tang_core; main=core.cpp; flags="$flags -DGOWIN_CELLS"; options+=(-DTANG_CHECK -DGOWIN -I"$here"); files+=("$here/gowin_cells.sv") ;;
     board) top=tang_board; main=board.cpp; options+=(-GDIVISOR=8 -GTIMEOUT=14) ;;
     top)
         top=tang138k_top; main=board.cpp; flags="$flags -DBOARD_TOP"

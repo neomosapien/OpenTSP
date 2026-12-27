@@ -21,7 +21,8 @@ module tang_mxm (
     input  logic         iw_take,
     // products
     input  logic         abc_push,
-    output logic         abc_room,
+    output logic         abc_open_t,                     // there will be room for one in the next clock, if one is pushed in this
+    output logic         abc_open_n,                     // one, and if none is
     input  logic         w_valid,                        // `pair` holds a row of weights: five clocks after iw_take
     input  logic         x_valid,                        // `pair` holds an operand: five clocks after abc_push
     input  logic [1:0][255:0] pair,
@@ -77,7 +78,8 @@ module tang_mxm (
     assign beyond = installed - job_installs;
     assign start = job_rp != x_wp & !beyond[4] & (!run | r == 31);
     logic [2:0] job_fill;
-    assign abc_room = job_fill < 3'd3;
+    assign abc_open_t = job_fill < 3'd2;
+    assign abc_open_n = job_fill < 3'd3;
     always_ff @(posedge clk) job_fill <= reset ? '0 : job_fill + 3'(abc_push) - 3'(start);
 
     logic [31:0] ready;                                                      // the product's first row is out
@@ -160,13 +162,8 @@ module tang_mxm (
     end
 
     // -- weights, and the engine: row r, asked for in clock 1 + r after `start`, enters in clock 3 + r and is done in clock 17 + r
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [511:0] weights[512];
-    logic [511:0] w1, w;
-    always_ff @(posedge clk) begin
-        if (w_valid) weights[{w_buffer, w_row}] <= pair;
-        w1 <= weights[{e_buffer, r}];
-        w <= w1;
-    end
+    logic [511:0] w;
+    ram_sdp #(.W(512), .A(9)) u_weights (.clk, .we(w_valid), .wa({w_buffer, w_row}), .d(pair), .ra({e_buffer, r}), .q(w));
     logic [31:0][15:0] we, xe;
     for (genvar l = 0; l < 32; l++) begin : g_element
         assign we[l] = {w[256+8*l+:8], w[8*l+:8]};
@@ -182,12 +179,13 @@ module tang_mxm (
     assign done_id = p_at[9:5];
 
     // -- accumulate: row k is read in clock 1 + k after acc_push, added from clock 4 + k and written in clock 13 + k
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] products[1024];
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] sums[512];
+    logic acc_to;
     logic a_add;
     logic a_index;
     logic [4:0] a_id;
-    logic [31:0] p1, p2, s1, s2, ax, ay;
+    logic [31:0] p2, s2, ax, ay;
+    ram_sdp #(.W(32), .A(10)) u_products (.clk, .we(p_valid), .wa(p_at), .d(p_none ? 32'd0 : product), .ra({a_id, a_row}), .q(p2));
+    ram_sdp #(.W(32), .A(6)) u_sums (.clk, .we(acc_valid), .wa({acc_to, acc_lane}), .d(acc_value), .ra({a_index, a_row}), .q(s2));
     logic add3, known3, a_known;
     logic [1:0] known;                                                       // accumulators written since the restart; others are zero
     always_ff @(posedge clk) begin
@@ -207,18 +205,11 @@ module tang_mxm (
             a_run <= 1'b0;
             known <= '0;
         end
-        if (p_valid) products[p_at] <= p_none ? 32'd0 : product;
-        p1 <= products[{a_id, a_row}];
-        p2 <= p1;
         ax <= p2;
-        s1 <= sums[{3'b0, a_index, a_row}];
-        s2 <= s1;
         ay <= add3 ? (known3 ? s2 : 32'd0) : 32'h8000_0000;             // x + -0 is x
-        if (acc_valid) sums[{3'b0, acc_to, acc_lane}] <= acc_value;
     end
     delay #(.W(2), .N(2)) u_add (.clk, .d({a_add, a_known}), .q({add3, known3}));
     vxm_lane u_adder (.clk, .fn(6'd0), .t(4'd3), .d(4'd3), .x(ax), .y(ay), .m(32'd0), .r(acc_value));
-    logic acc_to;
     delay #(.W(1), .N(12)) u_acc_valid (.clk, .d(a_run & !reset), .q(acc_valid));
     delay #(.W(6), .N(12)) u_acc_lane (.clk, .d({a_index, a_row}), .q({acc_to, acc_lane}));
 

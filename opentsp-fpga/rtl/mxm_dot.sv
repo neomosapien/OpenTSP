@@ -29,13 +29,15 @@ module mxm_dot #(
         end
 
     // 2: each operand is shifted by a part of the exponent, so that the multiplier does most of the alignment; 3, 4: product
-    logic [N-1:0][26:0] a2, b2;
+    logic [N-1:0][26:0] a_in, b_in;
     logic [N-1:0] far2, far3, far4, s2, s3, s4, s5;
     logic [N-1:0][52:0] p4;
     logic [N-1:0][79:0] m5;
     for (genvar i = 0; i < N; i++) begin : g_mul
         logic signed [62:0] q;
-        mul27x36 u (.clk, .a(a2[i]), .b({9'b0, b2[i]}), .p(q));
+        assign a_in[i] = 27'(mw[i]) << e1[i][3:0];
+        assign b_in[i] = e1[i][4] ? {mx[i], 16'b0} : 27'(mx[i]);
+        mul27x36 #(.INPUT_REG(1)) u (.clk, .a(a_in[i]), .b({9'b0, b_in[i]}), .p(q));             // operands registered in its input
         assign p4[i] = q[52:0];
     end
     always_ff @(posedge clk) begin
@@ -46,8 +48,6 @@ module mxm_dot #(
         far3 <= far2;
         far4 <= far3;
         for (int i = 0; i < N; i++) begin
-            a2[i]   <= 27'(mw[i]) << e1[i][3:0];
-            b2[i]   <= e1[i][4] ? {mx[i], 16'b0} : 27'(mx[i]);
             far2[i] <= e1[i][5];
             // 5: the last 32 positions
             m5[i][52:32] <= far4[i] ? p4[i][20:0] : p4[i][52:32];

@@ -2,21 +2,31 @@
 // Arithmetic on the Arora V's DSP blocks and carry chains. With GOWIN the primitives are instantiated, so that every tool uses
 // them; without it the same function is plain Verilog.
 
-// Signed 27 x 36, two clocks of latency.
+// Signed 27 x 36, two clocks of latency; three with INPUT_REG, which registers the operands in the DSP block.
 
-module mul27x36 (
+module mul27x36 #(
+    parameter bit INPUT_REG = 0
+) (
     input  logic               clk,
     input  logic signed [26:0] a,
     input  logic signed [35:0] b,
     output logic signed [62:0] p
 );
 `ifdef GOWIN
-    MULT27X36 #(.PREG_CLK("CLK0"), .OREG_CLK("CLK0")) u (.DOUT(p), .A(a), .B(b), .D(26'b0), .CLK({1'b0, clk}), .CE(2'b11), .RESET(2'b00),
-                                                         .PSEL(1'b0), .PADDSUB(1'b0));
+    if (INPUT_REG) begin : g_in
+        MULT27X36 #(.AREG_CLK("CLK0"), .BREG_CLK("CLK0"), .PREG_CLK("CLK0"), .OREG_CLK("CLK0"))
+            u (.DOUT(p), .A(a), .B(b), .D(26'b0), .CLK({1'b0, clk}), .CE(2'b11), .RESET(2'b00), .PSEL(1'b0), .PADDSUB(1'b0));
+    end else begin : g_no_in
+        MULT27X36 #(.PREG_CLK("CLK0"), .OREG_CLK("CLK0"))
+            u (.DOUT(p), .A(a), .B(b), .D(26'b0), .CLK({1'b0, clk}), .CE(2'b11), .RESET(2'b00), .PSEL(1'b0), .PADDSUB(1'b0));
+    end
 `else
+    logic signed [26:0] a1;
+    logic signed [35:0] b1;
+    delay #(.W(63), .N(INPUT_REG)) u_in (.clk, .d({a, b}), .q({a1, b1}));
     logic signed [62:0] q;
     always_ff @(posedge clk) begin
-        q <= 63'(a) * 63'(b);
+        q <= 63'(a1) * 63'(b1);
         p <= q;
     end
 `endif
@@ -118,6 +128,7 @@ module mul_wide #(
     delay #(.W(P), .N(LATENCY - 2 - LEVELS)) u_out (.clk, .d(sum), .q(p));
 endmodule
 
+// N clocks of delay. Where that takes fewer logic cells, the bits circulate in small RAMs, up to 17 clocks in each.
 module delay #(
     parameter int W = 1,
     parameter int N = 1
@@ -128,11 +139,22 @@ module delay #(
 );
     if (N == 0) begin : g_wire
         assign q = d;
-    end else begin : g_reg
+    end else if (N < 4 | W * (N - 2) < 16) begin : g_reg
         logic [N*W-1:0] r;
         logic [(N+1)*W-1:0] n;
         assign n = {r, d};
         always_ff @(posedge clk) r <= n[N*W-1:0];
         assign q = r[(N-1)*W+:W];
+    end else begin : g_ram
+        localparam int D = N > 17 ? 16 : N - 1;                              // clocks in the RAM; one more in the register behind it
+        (* ram_style = "distributed", syn_ramstyle = "distributed_ram" *) logic [W-1:0] ring[16];
+        logic [3:0] at = '0;
+        logic [W-1:0] r;
+        always_ff @(posedge clk) begin
+            at <= at == 4'(D - 1) ? 4'd0 : at + 4'd1;
+            ring[at] <= d;
+            r <= ring[at];
+        end
+        delay #(.W(W), .N(N - D - 1)) u_rest (.clk, .d(r), .q);
     end
 endmodule

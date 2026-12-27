@@ -80,22 +80,34 @@ module tang_core (
         load_ready = &ready & !start & !restart;
     end
 
-    localparam logic [1:0] LANES = 0, FUNC = 1, REDUCE = 2, FETCH = 3;       // of the vector unit
-    // the events' classes, a bit each that says an event of the class is due
-    logic [3:0] m_get_due, m_put_due;
-    logic v_op_due, v_fetch_due, u_iws_due, u_abc_due, u_acc_due, u_fetch_due, u_sxm_due, u_map_due, c_send_due, c_rx_due;
+    localparam logic [1:0] LANES = 0, FUNC = 1, REDUCE = 2, FETCH = 3;       // kinds of the vector unit's events
+    localparam logic [2:0] U_IWS = 0, U_ABC = 1, U_ACC = 2, U_FETCH = 3, U_SXM = 4, U_MAP = 5;
+    // What the current events are and need, from registers. Banks are of the stream registers: rd are read, wr written.
+    logic [3:0][3:0] m_rd, m_wr;                                             // of a write into a slice, and of a read from one
+    logic v_due, u_due, c_due;
+    logic v_can, v_fetch_due;                                                // v_can: an operation that could start now
+    logic [3:0] v_rd, v_fetch_rd;                                            // of its first operand
+    logic u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can;
+    logic [3:0] u_rd, u_fetch_rd, u_wr;                                      // of products and the switch unit, if they have room
+    logic c_send_due, c_rx_due;
+    logic [3:0] c_rd, c_wr;
+    // whether there will be room in the next clock, if this one takes an event of the queue, and if not
+    logic v_ready_next, abc_open_t, abc_open_n, switch_open_t, switch_open_n;
     logic [3:0][23:0] m_event;
     for (genvar g = 0; g < 4; g++) begin : g_mem_queues
         logic v, r;
         logic [1:0] k;
         logic [3:0] w;
         logic [23:0] d, n;
+        function automatic logic [7:0] classes(input logic [23:0] x);        // {write, slice, word, bank, stream register word}
+            for (int b = 0; b < 4; b++) {classes[4+b], classes[b]} = x[11:10] == 2'(b) ? {x[23], !x[23]} : 2'b00;
+        endfunction
         mem_queues u_queues (.clk, .reset, .restart, .load_valid(load_mem[g] & load_ready), .load_queue(load_slice), .load_unit,
                              .load_ready(ready[g]), .out_valid(v), .out_kind(k), .out_wait(w), .out_data(d), .out_ready(r),
                              .error(gen_error[g]));
-        event_head #(.W(24), .C(2)) u_head (.clk, .restart(restart | reset), .in_valid(v), .in_kind(k), .in_wait(w), .in_data(d), .in_ready(r),
-                                     .due({m_put_due[g], m_get_due[g]}), .data(m_event[g]), .n_data(n), .h_class({m_event[g][23], !m_event[g][23]}),
-                                     .n_class({n[23], !n[23]}), .take(head_take[g]), .ok(head_ok[g]), .done(head_done[g]),
+        event_head #(.W(24), .C(8)) u_head (.clk, .restart(restart | reset), .in_valid(v), .in_kind(k), .in_wait(w), .in_data(d), .in_ready(r),
+                                     .due({m_rd[g], m_wr[g]}), .open_t('1), .open_n('1), .joins(), .data(m_event[g]), .n_data(n), .h_class(classes(m_event[g])),
+                                     .n_class(classes(n)), .take(head_take[g]), .ok(head_ok[g]), .done(head_done[g]),
                                      .advance);
     end
 
@@ -108,8 +120,11 @@ module tang_core (
         logic [3:0] w, w1;
         logic [73:0] d;
         logic [90:0] e, e1, n;
-        // {bad, kind, ...}
-        function automatic logic [1:0] classes(input logic [1:0] kind); classes = {kind == FETCH, kind != FETCH}; endfunction
+        function automatic logic [10:0] classes(input logic [90:0] x);       // {bad, kind, ..., banks of a, banks of d}
+            logic f;
+            f = x[89:88] == FETCH;
+            classes = {1'b1, f, !f, f ? x[7:4] : 4'd0, f ? 4'd0 : x[7:4]};
+        endfunction
         unit_queues #(.NQ(16)) u_queues (.clk, .reset, .restart, .load_valid(load_v & load_ready), .load_queue(load_queue[3:0] ^ 4'd8), .load_unit,
                                          .load_ready(ready[4]), .text_valid(text_valid & !text_unit_queues), .text_queue, .text_unit,
                                          .text_end(text_end & !text_unit_queues), .out_valid(v), .out_kind(k), .out_wait(w),
@@ -119,9 +134,10 @@ module tang_core (
             v1 <= v & !restart & !reset;
             {k1, w1, e1} <= {k, w, e};
         end
-        event_head #(.W(91), .C(2)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({v_fetch_due, v_op_due}), .data(v_event), .n_data(n), .h_class(classes(v_event[89:88])),
-                                     .n_class(classes(n[89:88])), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
+        event_head #(.W(91), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
+                                     .due({v_due, v_fetch_due, v_can, v_fetch_rd, v_rd}), .data(v_event), .n_data(n), .h_class(classes(v_event)),
+                                     .n_class(classes(n)), .open_t({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}),
+                                     .open_n({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}), .joins(), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
     end
     if (1) begin : g_unit_queues
         logic v, r, v1;
@@ -129,9 +145,19 @@ module tang_core (
         logic [3:0] w, w1;
         logic [73:0] d;
         logic [58:0] e, e1, n;
-        function automatic logic [5:0] classes(input logic [2:0] kind);
-            for (int i = 0; i < 6; i++) classes[i] = kind == 3'(i);
+        function automatic logic [18:0] classes(input logic [58:0] x);       // {bad, kind, queue, s, d, banks of s, banks of d, 13 bits}
+            logic [2:0] kind;
+            kind = x[57:55];
+            classes = {1'b1, kind == U_IWS, kind == U_ACC, kind == U_FETCH, kind == U_ABC, kind == U_SXM, kind == U_MAP,
+                       kind == U_FETCH ? x[20:17] : 4'd0, kind == U_ABC | kind == U_SXM | kind == U_MAP ? x[20:17] : 4'd0,
+                       kind == U_SXM ? x[16:13] : 4'd0};
         endfunction
+        function automatic logic [18:0] open(input logic [58:0] x, input logic abc, input logic switch);
+            open = {4'hF, abc, switch, switch, 4'hF, {4{x[57:55] == U_ABC ? abc : switch}}, {4{switch}}};
+        endfunction
+        logic joins;
+        logic [18:0] h_open;                                                 // of the event that is at the head if none is taken
+        assign h_open = open(joins ? n : u_event, abc_open_n, switch_open_n);
         unit_queues #(.NQ(11)) u_queues (.clk, .reset, .restart, .load_valid(load_u & load_ready), .load_queue(load_unit_queue), .load_unit,
                                          .load_ready(ready[5]), .text_valid(text_valid & text_unit_queues), .text_queue, .text_unit,
                                          .text_end(text_end & text_unit_queues), .out_valid(v), .out_kind(k), .out_wait(w),
@@ -141,9 +167,10 @@ module tang_core (
             v1 <= v & !restart & !reset;
             {k1, w1, e1} <= {k, w, e};
         end
-        event_head #(.W(59), .C(6)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({u_map_due, u_sxm_due, u_fetch_due, u_acc_due, u_abc_due, u_iws_due}), .data(u_event), .n_data(n),
-                                     .h_class(classes(u_event[57:55])), .n_class(classes(n[57:55])), .take(head_take[5]), .ok(head_ok[5]), .done(head_done[5]), .advance);
+        event_head #(.W(59), .C(19)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
+                                     .due({u_due, u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can, u_fetch_rd, u_rd, u_wr}),
+                                     .data(u_event), .n_data(n), .h_class(classes(u_event)), .n_class(classes(n)),
+                                     .open_t(open(n, abc_open_t, switch_open_t)), .open_n(h_open), .joins, .take(head_take[5]), .ok(head_ok[5]), .done(head_done[5]), .advance);
     end
     if (1) begin : g_link_queues
         logic v, r, v1;
@@ -151,6 +178,9 @@ module tang_core (
         logic [3:0] w, w1;
         logic [72:0] d;
         logic [20:0] e, e1, n;
+        function automatic logic [10:0] classes(input logic [20:0] x);       // {bad, receives, stream, banks}
+            classes = {1'b1, x[19], !x[19], x[19] ? x[3:0] : 4'd0, x[19] ? 4'd0 : x[3:0]};
+        endfunction
         unit_queues #(.NQ(6)) u_queues (.clk, .reset, .restart, .load_valid(load_c & load_ready), .load_queue(load_link), .load_unit,
                                         .load_ready(ready[6]), .text_valid(1'b0), .text_queue(3'd0), .text_unit(32'd0), .text_end(1'b0),
                                         .out_valid(v), .out_kind(k), .out_wait(w), .out_data(d), .out_ready(r), .error(gen_error[6]));
@@ -159,16 +189,12 @@ module tang_core (
             v1 <= v & !restart & !reset;
             {k1, w1, e1} <= {k, w, e};
         end
-        event_head #(.W(21), .C(2)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({c_rx_due, c_send_due}), .data(c_event), .n_data(n), .h_class({c_event[19], !c_event[19]}),
-                                     .n_class({n[19], !n[19]}), .take(head_take[6]), .ok(head_ok[6]), .done(head_done[6]), .advance);
+        event_head #(.W(21), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
+                                     .due({c_due, c_rx_due, c_send_due, c_wr, c_rd}), .data(c_event), .n_data(n), .h_class(classes(c_event)),
+                                     .n_class(classes(n)), .open_t('1), .open_n('1), .joins(), .take(head_take[6]), .ok(head_ok[6]), .done(head_done[6]), .advance);
     end
 
     // -- the events, by field ------------------------------------------------------------------------------------------------------
-    logic v_due, u_due, c_due;
-    assign v_due = v_op_due | v_fetch_due;
-    assign u_due = u_iws_due | u_abc_due | u_acc_due | u_fetch_due | u_sxm_due | u_map_due;
-    assign c_due = c_send_due | c_rx_due;
     logic v_bad, u_bad, c_bad, c_rx;
     logic [1:0] v_kind, v_operands;
     logic [5:0] v_fn;
@@ -183,14 +209,9 @@ module tang_core (
     logic [14:0] cg;
     logic [3:0] cg_banks;
     assign {c_bad, c_rx, cg, cg_banks} = c_event;
-    logic [3:0] m_due, m_write;
-    logic [3:0][3:0] m_banks;
     logic [3:0][1:0] m_bank;
-    assign m_due = m_get_due | m_put_due;
     for (genvar g = 0; g < 4; g++) begin : g_fields
-        assign m_write[g] = m_event[g][23];
         assign m_bank[g] = m_event[g][11:10];
-        assign m_banks[g] = 4'b0001 << m_bank[g];
     end
 
     // -- reservations: entry k is about the clock k clocks from now ------------------------------------------------------------------
@@ -204,7 +225,6 @@ module tang_core (
 
     // -- the vector unit's events ----------------------------------------------------------------------------------------------------
     logic [5:0] v_wait;                                                      // clocks until the unit can start again
-    logic v_ready;                                                           // neither waiting nor started
     logic v_open;                                                    // v_open: started, not yet complete
     logic [1:0] v_part;                                                      // clocks since the start, up to three
     logic [4:0] v_clocks;
@@ -229,8 +249,7 @@ module tang_core (
             default: v_fits = 1'b0;
         endcase
     end
-    logic v_can;                                                             // it wants its first operand now
-    assign v_can = v_op_due & v_ready;
+    assign v_ready_next = !v_start & v_wait <= 1 & (!v_open | (v_take & v_kind != REDUCE));
     assign v_start = v_can & v_fits;
     assign fold_out = folded & clear_at(slot, vd_banks, W_FOLD) & !turn_v[W_FOLD] & !turn_s[W_FOLD];
     always_comb begin
@@ -252,27 +271,30 @@ module tang_core (
         later <= v_start ? vb : vm1;
         vm1 <= vm;
     end
-    assign v_reads = (v_can ? va_banks : 4'd0) | later_banks;
+    assign v_reads = v_rd | later_banks;
     assign v_group = v_later ? later : va;
 
     // -- the shared stream register port: fetches, matrix products, the switch unit, the egress, and installs when nothing else reads
     logic [1:0] second;                                                      // a fetch's second vector: 1 next cycle, 2 now
     logic [14:0] second_group;
     logic text_busy;
-    logic abc_room, iw_room, iw_pending, iw_overdue, acc_ready;
+    assign switch_open_n = switch_wait <= 1;
+    assign switch_open_t = switch_wait <= 1 & !u_switch;
+    logic iw_room, iw_pending, iw_overdue, acc_ready;
     logic [14:0] iw_group;
     logic [9:0] egress_used;
     logic egress_room;
-    logic x_second, x_vfetch, x_unit, x_send, x_any, x_go, x_writes, iw_go, u_switch;
+    logic x_second, x_vfetch, x_unit, x_send, x_any, x_go, x_writes, iw_go;
     logic [14:0] x_group, rd_group;
     logic [3:0] x_banks, iw_banks, second_banks;
     logic fetch_ok;                                                          // no fetch is under way; a clock late when it rises
     logic [1:0] switch_wait;                                                 // clocks until the switch unit can start
-    logic switch_ok;                                                         // none
-    assign u_switch = u_sxm_due | u_map_due;
+    logic u_switch, u_can;
+    assign u_switch = u_sxm_can | u_map_can;
+    assign u_can = u_abc_can | u_switch;
     assign x_second = second == 2;
     assign x_vfetch = v_fetch_due & fetch_ok;
-    assign x_unit = (u_abc_due & abc_room) | (u_fetch_due & fetch_ok) | (u_switch & switch_ok);
+    assign x_unit = u_can | (u_fetch_due & fetch_ok);
     assign x_send = c_send_due & egress_room;
     logic pick_v, pick_u, pick_c;
     assign pick_v = !x_second & x_vfetch;
@@ -284,15 +306,17 @@ module tang_core (
         else if (x_vfetch) x_group = va;
         else if (x_unit) x_group = us;
         else x_group = cg;
-        x_banks = x_second ? second_banks : x_vfetch ? va_banks : x_unit ? us_banks : x_send ? cg_banks : 4'd0;
+        x_banks = x_second ? second_banks : x_vfetch ? v_fetch_rd : x_unit ? us_banks : x_send ? c_rd : 4'd0;
     end
-    assign x_writes = pick_u & u_sxm_due;
-    // whether each could go, before the choice among them
+    assign x_writes = pick_u & u_sxm_can;
+    // Whether each could go, before the choice among them; and the banks that any of them asks for, which the slices leave free.
     logic second_fits, vfetch_fits, unit_fits, send_fits;
     assign second_fits = (second_banks & v_reads) == 0;
-    assign vfetch_fits = (va_banks & later_banks) == 0;                      // its event leaves no operation that wants to start
-    assign unit_fits = (us_banks & v_reads) == 0 & !(u_sxm_due & (ud_banks & common_taken) != 0);
-    assign send_fits = (cg_banks & v_reads) == 0;
+    assign vfetch_fits = (v_fetch_rd & later_banks) == 0;                    // its event leaves no operation that wants to start
+    assign unit_fits = (us_banks & v_reads) == 0 & (u_wr & common_taken) == 0;
+    assign send_fits = (c_rd & v_reads) == 0;
+    logic [3:0] x_claim;
+    assign x_claim = (x_second ? second_banks : 4'd0) | (fetch_ok ? v_fetch_rd | u_fetch_rd : 4'd0) | u_rd | (egress_room ? c_rd : 4'd0);
     logic go_v, go_u, go_c;
     assign go_v = pick_v & vfetch_fits;
     assign go_u = pick_u & unit_fits;
@@ -306,23 +330,23 @@ module tang_core (
     logic ingress_some;                                                      // not zero
     logic rx_can, rx_go;
     logic [3:0] common_claim;                                                // write banks that the switch unit or the host asks for
-    assign rx_can = c_rx_due & ingress_some & !x_writes;
-    assign rx_go = rx_can & (cg_banks & common_taken) == 0;
-    assign common_claim = x_writes ? ud_banks : rx_can ? cg_banks : 4'd0;
+    assign rx_can = c_rx_due & ingress_some & !u_sxm_can;
+    assign rx_go = rx_can & (c_wr & common_taken) == 0;
+    assign common_claim = u_wr | (ingress_some ? c_wr : 4'd0);
 
     // -- slice references
-    logic [3:0] m_put, m_get, m_behind;                                      // behind: a lower one asks for the same bank and port
-    logic [3:0] put_claim, rd_used, wr_used;
-    assign rd_used = v_reads | x_banks;
+    logic [3:0] m_put, m_get;
+    logic [3:0] put_claim, get_claim, rd_used, wr_used;
+    assign rd_used = v_reads | x_claim;
     assign wr_used = common_claim | common_taken;
     always_comb begin
         put_claim = '0;
-        for (int g = 0; g < 4; g++) begin
-            m_behind[g] = 1'b0;
-            for (int j = 0; j < g; j++) m_behind[g] = m_behind[g] | (m_due[j] & m_write[j] == m_write[g] & m_bank[j] == m_bank[g]);
-            m_put[g] = m_put_due[g] & !m_behind[g] & !rd_used[m_bank[g]];
-            m_get[g] = m_get_due[g] & !m_behind[g] & !wr_used[m_bank[g]];
-            if (m_put_due[g]) put_claim = put_claim | m_banks[g];
+        get_claim = '0;
+        for (int g = 0; g < 4; g++) begin                                    // the lowest that asks for a bank goes first
+            m_put[g] = (m_rd[g] & ~(rd_used | put_claim)) != 0;
+            m_get[g] = (m_wr[g] & ~(wr_used | get_claim)) != 0;
+            put_claim = put_claim | m_rd[g];
+            get_claim = get_claim | m_wr[g];
         end
     end
     assign iw_banks = banks(iw_group);
@@ -361,10 +385,8 @@ module tang_core (
             if (v_take) v_open <= 1'b0;
         end
         if (v_open & v_kind == REDUCE) v_wait <= v_take ? 6'd3 : 6'd63;
-        v_ready <= !v_start & v_wait <= 1 & (!v_open | (v_take & v_kind != REDUCE));
         folded <= (folded | fold_done) & !fold_out;
         switch_wait <= go_u & u_switch ? 2'd3 : switch_wait == 0 ? 2'd0 : switch_wait - 2'd1;
-        switch_ok <= !(go_u & u_switch) & switch_wait <= 1;
         fetch_ok <= !fetch_go & !text_busy & second == 0;
 
         second <= x_second & x_go ? 2'd0 : fetch_go ? (advance ? 2'd2 : 2'd1)
@@ -387,7 +409,7 @@ module tang_core (
             if (fold_out & vd_banks[b]) slot[b][W_FOLD-1] <= 1'b1;
             if (acc_push) slot[b][W_ACC-1] <= 1'b1;
             if ((x_go & x_writes & ud_banks[b]) | (rx_go & cg_banks[b])) slot[b][W_COMMON-1] <= 1'b1;
-            for (int g = 0; g < 4; g++) if (m_get[g] & m_banks[g][b]) slot[b][W_COMMON-1] <= 1'b1;
+            for (int g = 0; g < 4; g++) if (m_get[g] & m_wr[g][b]) slot[b][W_COMMON-1] <= 1'b1;
         end
         if (v_start & v_kind == LANES) turn_v[W_VXM-1] <= 1'b1;
         if (v_start & v_kind == FUNC) turn_s[(v_fn[1:0] == 0 ? W_TANH : v_fn[1:0] == 1 ? W_EXP : W_RSQRT)-1] <= 1'b1;
@@ -409,10 +431,8 @@ module tang_core (
             v_wait <= '0;
             v_open <= 1'b0;
             folded <= 1'b0;
-            v_ready <= 1'b1;
             later_banks <= '0;
             switch_wait <= '0;
-            switch_ok <= 1'b1;
             second <= '0;
             fetch_ok <= 1'b1;
             slot <= '0;
@@ -450,7 +470,7 @@ module tang_core (
     logic x_iw4, x_abc4, x_text4, x_send4;
     logic x_iw5, x_abc5, x_text5, x_send5;
     logic [1:0] x_first4;
-    delay #(.W(6), .N(4)) u_x_tag (.clk, .d({iw_go, go_u & u_abc_due, (x_second & second_fits) | fetch_go, go_c,
+    delay #(.W(6), .N(4)) u_x_tag (.clk, .d({iw_go, go_u & u_abc_can, (x_second & second_fits) | fetch_go, go_c,
                                              rd_group[10:9] + rd_group[4:3]}), .q({x_iw4, x_abc4, x_text4, x_send4, x_first4}));
     logic [1:0][255:0] pair;
     logic x_sxm4;
@@ -486,34 +506,31 @@ module tang_core (
                     .rot_d(vd[10:9] + vd[4:3]), .acc_rot(acc_rots[acc_rp]), .q,
                     .acc_valid, .acc_lane, .acc_value, .lanes, .serial, .fold_done, .busy(func_busy));
     tang_mxm u_mxm (.clk, .reset(reset | restart), .advance, .iw_push, .iw_group(us), .iw_room, .iw_overdue, .iw_pending,
-                    .iw_read(iw_group), .iw_take(iw_go), .abc_push(go_u & u_abc_due), .abc_room, .w_valid(x_iw5),
+                    .iw_read(iw_group), .iw_take(iw_go), .abc_push(go_u & u_abc_can), .abc_open_t, .abc_open_n, .w_valid(x_iw5),
                     .x_valid(x_abc5), .pair, .acc_ready, .acc_push, .acc_add(u_param[1]), .acc_index(u_param[0]), .acc_valid, .acc_lane,
                     .acc_value, .idle(mxm_idle));
     logic [255:0] switched;
     tang_sxm u_sxm (.clk, .reset(reset | restart), .start(go_u & u_switch), .op(u_op), .param(u_param), .x(to_switch), .r(switched));
 
     // -- the host FIFOs --------------------------------------------------------------------------------------------------------------
-    (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] ingress[512];
     (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [255:0] egress[512];
     logic [8:0] in_wp, in_rp, out_wp, out_rp;
     logic [9:0] in_level;
     logic rx7;
-    logic [255:0] in1, in2;
+    logic [255:0] in2;
     logic in_put, in_put1;
     assign in_ready = !in_level[9];
     assign in_put = in_valid & in_ready;
     assign in_taken = rx7;
     delay #(.W(1), .N(7)) u_rx (.clk, .d(rx_go & !reset), .q(rx7));
+    ram_sdp #(.W(256), .A(9)) u_ingress (.clk, .we(in_put), .wa(in_wp), .d(in_data), .ra(in_rp), .q(in2));
     always_ff @(posedge clk) begin
-        if (in_put) ingress[in_wp] <= in_data;
         if (in_put) in_wp <= in_wp + 9'd1;
         if (rx7) in_rp <= in_rp + 9'd1;
         in_put1 <= in_put;
         in_level <= in_level + 10'(in_put) - 10'(rx7);
         ingress_have <= ingress_have + 10'(in_put1) - 10'(rx_go);
         ingress_some <= in_put1 | ingress_have > 1 | (ingress_have == 1 & !rx_go);
-        in1 <= ingress[in_rp];
-        in2 <= in1;
         if (reset) begin
             in_wp <= '0;
             in_rp <= '0;
@@ -636,7 +653,7 @@ module tang_core (
             c = '0;
             if (x_go & x_writes & ud_banks[b]) c = {1'b1, 1'b1, 3'd0, word(2'(b), ud)};
             if (rx_go & cg_banks[b]) c = {1'b1, 1'b1, 3'd0, word(2'(b), cg)};
-            for (int g = 0; g < 4; g++) if (m_get[g] & m_banks[g][b]) c = {1'b1, 1'b0, 3'(g), m_from[g]};
+            for (int g = 0; g < 4; g++) if (m_get[g] & m_wr[g][b]) c = {1'b1, 1'b0, 3'(g), m_from[g]};
         end
         delay #(.W(15), .N(W_COMMON - 1)) u_c (.clk, .d(c), .q(c9));
         always_ff @(posedge clk) begin

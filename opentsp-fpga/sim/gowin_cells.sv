@@ -43,7 +43,7 @@ module ALU #(
 endmodule
 
 module MULT27X36 #(
-    parameter PREG_CLK = "BYPASS", OREG_CLK = "BYPASS"
+    parameter AREG_CLK = "BYPASS", BREG_CLK = "BYPASS", PREG_CLK = "BYPASS", OREG_CLK = "BYPASS"
 ) (
     output logic signed [62:0] DOUT,
     input  wire signed [26:0]  A,
@@ -52,13 +52,17 @@ module MULT27X36 #(
     input  wire [1:0]          CLK, CE, RESET,
     input  wire                PSEL, PADDSUB
 );
-    if (PREG_CLK != "CLK0" | OREG_CLK != "CLK0") begin : g_mode
-        $error("only two registers on CLK0 are modelled");
+    if (PREG_CLK != "CLK0" | OREG_CLK != "CLK0" | AREG_CLK != BREG_CLK) begin : g_mode
+        $error("only two registers on CLK0 are modelled, and a third for both operands");
     end
     logic signed [62:0] product;
+    logic signed [26:0] a, a1;
+    logic signed [35:0] b, b1;
+    always_ff @(posedge CLK[0]) if (CE[0]) {a1, b1} <= {A, B};
+    assign {a, b} = AREG_CLK == "CLK0" ? {a1, b1} : {A, B};
     always_ff @(posedge CLK[0])
         if (CE[0]) begin
-            product <= 63'(A) * 63'(B);
+            product <= 63'(a) * 63'(b);
             DOUT <= product;
             if (D != 0 | RESET != 0) $fatal(1, "the pre-adder and the reset are not modelled");
         end
@@ -76,4 +80,67 @@ module MULT12X12 #(
         $error("only the output register is modelled");
     end
     always_ff @(posedge CLK[0]) if (CE[0]) DOUT <= 24'(A) * 24'(B);
+endmodule
+
+module SDPX9B #(
+    parameter bit READ_MODE = 0,
+    parameter int BIT_WIDTH_0 = 36, BIT_WIDTH_1 = 36,
+    parameter bit [2:0] BLK_SEL_0 = 0, BLK_SEL_1 = 0,
+    parameter RESET_MODE = "SYNC"
+) (
+    output logic [35:0] DO,
+    input  wire [35:0]  DI,
+    input  wire [2:0]   BLKSELA, BLKSELB,
+    input  wire [13:0]  ADA, ADB,
+    input  wire         CLKA, CLKB, CEA, CEB, OCE, RESET
+);
+    if (!READ_MODE | BIT_WIDTH_0 != BIT_WIDTH_1 | (BIT_WIDTH_0 != 36 & BIT_WIDTH_0 != 18)) begin : g_mode
+        $error("only 512 x 36 and 1024 x 18 with the output register are modelled");
+    end
+    logic [17:0] mem[1024];                              // half words of 18 bits: in both widths ADx[13:5] numbers 36 bits
+    logic [35:0] r;
+    always_ff @(posedge CLKA)
+        if (CEA & BLKSELA == BLK_SEL_0) begin
+            if (BIT_WIDTH_0 == 36) begin
+                {mem[{ADA[13:5], 1'b1}], mem[{ADA[13:5], 1'b0}]} <= DI;
+                if (ADA[3:0] != 4'hF) $fatal(1, "byte writes are not modelled");
+            end else begin
+                mem[ADA[13:4]] <= DI[17:0];
+                if (ADA[1:0] != 2'b11) $fatal(1, "byte writes are not modelled");
+            end
+        end
+    always_ff @(posedge CLKB) begin
+        if (CEB & BLKSELB == BLK_SEL_1) r <= BIT_WIDTH_1 == 36 ? {mem[{ADB[13:5], 1'b1}], mem[{ADB[13:5], 1'b0}]} : {18'b0, mem[ADB[13:4]]};
+        if (OCE) DO <= r;
+        if (RESET) $fatal(1, "the reset is not modelled");
+    end
+endmodule
+
+module SPX9 #(
+    parameter bit READ_MODE = 0,
+    parameter bit [1:0] WRITE_MODE = 0,
+    parameter int BIT_WIDTH = 36,
+    parameter bit [2:0] BLK_SEL = 0,
+    parameter RESET_MODE = "SYNC"
+) (
+    output logic [35:0] DO,
+    input  wire [35:0]  DI,
+    input  wire [2:0]   BLKSEL,
+    input  wire [13:0]  AD,
+    input  wire         CLK, CE, WRE, OCE, RESET
+);
+    if (!READ_MODE | WRITE_MODE != 0 | BIT_WIDTH != 36) begin : g_mode
+        $error("only 512 x 36 with the output register is modelled");
+    end
+    logic [35:0] mem[512] /* verilator public_flat_rd */;
+    logic [35:0] r;
+    always_ff @(posedge CLK) begin
+        if (CE & BLKSEL == BLK_SEL) begin
+            if (WRE) mem[AD[13:5]] <= DI;
+            else r <= mem[AD[13:5]];
+            if (WRE & AD[3:0] != 4'hF) $fatal(1, "byte writes are not modelled");
+        end
+        if (OCE) DO <= r;
+        if (RESET) $fatal(1, "the reset is not modelled");
+    end
 endmodule

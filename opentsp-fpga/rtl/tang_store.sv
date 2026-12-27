@@ -39,19 +39,13 @@ module tang_store (
     end
 
     for (genvar b = 0; b < 4; b++) begin : g_bank
-        (* ram_style = "block", syn_ramstyle = "block_ram", no_rw_check *) logic [255:0] mem[1024];
         logic [9:0] ra, ra2;
-        logic [255:0] r;
         always_comb begin
             ra = (rd_banks1[0][b] ? word(2'(b), rd_group1[0]) : 10'd0) | (rd_banks1[1][b] ? word(2'(b), rd_group1[1]) : 10'd0);
             for (int g = 0; g < 4; g++) if (put1[g] & put_bank1[g] == 2'(b)) ra = ra | put_from1[g];
         end
-        always_ff @(posedge clk) begin
-            ra2 <= ra;
-            r <= mem[ra2];
-            q[b] <= r;
-            if (wr[b]) mem[wr_word[b]] <= wr_data[b];
-        end
+        always_ff @(posedge clk) ra2 <= ra;
+        ram_sdp #(.W(256), .A(10)) u_mem (.clk, .we(wr[b]), .wa(wr_word[b]), .d(wr_data[b]), .ra(ra2), .q(q[b]));
 `ifdef VERILATOR
         // the memory does not say what a read returns in the clock in which the word is written, so programs must not get here
         logic reads;
@@ -78,13 +72,7 @@ module tang_store (
         end
         delay #(.W(1), .N(2)) u_put6 (.clk, .d(put4), .q(put6));
         for (genvar p = 0; p < 3; p++) begin : g_pair
-            (* ram_style = "block", syn_ramstyle = "block_ram", no_rw_check *) logic [255:0] mem[512] /* verilator public_flat_rd */;
-            logic [255:0] r;
-            always_ff @(posedge clk) begin
-                if (put6 & at6[10:9] == 2'(p)) mem[at6[8:0]] <= d6;
-                else r <= mem[at6[8:0]];
-                pairs[g][p] <= r;
-            end
+            ram_sp #(.W(256)) u_mem (.clk, .we(put6 & at6[10:9] == 2'(p)), .a(at6[8:0]), .d(d6), .q(pairs[g][p]));
         end
         logic [1:0] pair8;
         logic [255:0] s9;

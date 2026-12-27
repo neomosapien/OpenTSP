@@ -38,8 +38,7 @@ module vxm_func #(
         logic [30:0]    special;
     } entry_t;
     localparam int EW = TAG + 36;
-    logic [TANH*EW-1:0] line;                                                // entry of clock i at EW * (i - 1)
-    entry_t e0;
+    entry_t e0, le, lt, lr, o;                                               // le, lt, lr: the entry that ends in this clock, per function
     logic nan, inf, zero;
     assign nan = &x[30:23] & |x[22:0];
     assign inf = &x[30:23] & ~|x[22:0];
@@ -66,14 +65,15 @@ module vxm_func #(
             else e0.special = '0;
         end
     end
-    always_ff @(posedge clk) begin
-        line <= {line[(TANH-1)*EW-1:0], e0};
-        if (reset) line <= '0;
-    end
     logic [TANH:1] valid;
-    for (genvar i = 1; i <= TANH; i++) begin : g_valid
-        assign valid[i] = line[i*EW-1];
-    end
+    logic [EW-2:0] at_exp, at_rsqrt, at_tanh;                                // without the valid bit, the first one
+    always_ff @(posedge clk) valid <= reset ? '0 : {valid[TANH-1:1], in_valid};
+    delay #(.W(EW - 1), .N(EXP)) u_line1 (.clk, .d(e0[EW-2:0]), .q(at_exp));
+    delay #(.W(EW - 1), .N(RSQRT - EXP)) u_line2 (.clk, .d(at_exp), .q(at_rsqrt));
+    delay #(.W(EW - 1), .N(TANH - RSQRT)) u_line3 (.clk, .d(at_rsqrt), .q(at_tanh));
+    assign le = {valid[EXP], at_exp};
+    assign lr = {valid[RSQRT], at_rsqrt};
+    assign lt = {valid[TANH], at_tanh};
     assign busy = |valid;
 
     // -- y = x * log2(e), or 2|x| * log2(e) for tanh, with 66 fraction bits
@@ -323,10 +323,6 @@ module vxm_func #(
     end
 
     // -- one output
-    entry_t le, lt, lr, o;
-    assign le = line[EW*(EXP-1)+:EW];
-    assign lt = line[EW*(TANH-1)+:EW];
-    assign lr = line[EW*(RSQRT-1)+:EW];
     logic [30:0] value;
     always_comb begin
         o = lt;

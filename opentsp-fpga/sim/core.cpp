@@ -80,9 +80,21 @@ static void load(const char* path) {
 
 static const uint32_t* slice_word(int slice, int word) {
     auto* r = top->rootp;
-#define PAIR(g, p) r->tang_core__DOT__u_store__DOT__g_group__BRA__##g##__KET____DOT__g_pair__BRA__##p##__KET____DOT__mem
+#ifdef GOWIN_CELLS                                       // eight blocks of 36 bits hold a word
+#define BLOCK(g, p, i) r->tang_core__DOT__u_store__DOT__g_group__BRA__##g##__KET____DOT__g_pair__BRA__##p##__KET____DOT__u_mem__DOT__g_part__BRA__##i##__KET____DOT__u__DOT__mem[at]
+#define JOIN(g, p) join({BLOCK(g, p, 0), BLOCK(g, p, 1), BLOCK(g, p, 2), BLOCK(g, p, 3), BLOCK(g, p, 4), BLOCK(g, p, 5), BLOCK(g, p, 6), BLOCK(g, p, 7)})
+    static uint32_t row[9];
+    auto join = [](std::initializer_list<uint64_t> blocks) {
+        memset(row, 0, sizeof row);
+        int bit = 0;
+        for (uint64_t b : blocks) for (int i = 0; i < 36; i++, bit++) row[bit / 32] |= (uint32_t)(b >> i & 1) << bit % 32;
+        return (const uint32_t*)row;
+    };
+#else
+#define JOIN(g, p) r->tang_core__DOT__u_store__DOT__g_group__BRA__##g##__KET____DOT__g_pair__BRA__##p##__KET____DOT__u_mem__DOT__mem[at].data()
+#endif
     int g = slice % 4, k = slice >= 44 ? 3 + (slice - 44) / 4 : slice / 4, at = (k & 1) * 256 + word;
-#define ROW(g) case g: return k / 2 == 0 ? PAIR(g, 0)[at].data() : k / 2 == 1 ? PAIR(g, 1)[at].data() : PAIR(g, 2)[at].data();
+#define ROW(g) case g: return k / 2 == 0 ? JOIN(g, 0) : k / 2 == 1 ? JOIN(g, 1) : JOIN(g, 2);
     switch (g) { ROW(0) ROW(1) ROW(2) default: ROW(3) }
 }
 
