@@ -12,8 +12,8 @@ The target is a Sipeed Tang Mega 138K Pro Dock (`GW5AST-LV138FPG676AC1/I0`) runn
 - **Latencies come from the floorplan.** Every `d_func` in the profile is a count of pipeline stages in that layout (section 6.4).
 - **The program is exact (M).** It runs on the ISS without diagnostics and matches an independent NumPy model bit for bit (section 8.1).
 - **The RTL is exact on this program (M).** After every stage its SRAM equals the simulator's, and the complete board logic turns a prompt into the same tokens over its serial line (section 10).
-- **Speed:** 2.0 M clocks per generated token and 0.93 M per prompt token in simulation, with memory at 75% of its peak (M). At 100 MHz that is 50 and 107 tokens/s (E, because neither the clock rate nor the memory efficiency is confirmed).
-- **Size:** about 76% of LUTs, 78% of block RAM and 66% of DSPs, including the DDR3 controller (M, open-source synthesis).
+- **Speed:** 2.0 M clocks per generated token and 0.94 M per prompt token in simulation, with memory at 75% of its peak (M). At 100 MHz that is 50 and 106 tokens/s (E, because neither the clock rate nor the memory efficiency is confirmed).
+- **Size:** about 75% of LUTs, 78% of block RAM and 66% of DSPs, including the DDR3 controller (M, open-source synthesis).
 
 Section 12 lists the decisions that need review.
 
@@ -143,7 +143,7 @@ The host interface in [microarchitecture §14](../opentsp-arch-spec/docs/microar
 **DDR timing variation stops at the ingress FIFO.** Three rules keep the results independent of it:
 
 1. Every transfer is known before the stage starts, so the DMA engine runs ahead and fills the FIFO.
-2. The core takes about 0.67 vectors per clock, two thirds of the DDR peak. Refresh and row changes are absorbed by the FIFO.
+2. The core takes about 0.66 vectors per clock, two thirds of the DDR peak. Refresh and row changes are absorbed by the FIFO.
 3. If the FIFO runs empty when a `PciReceive` is due, the **architectural cycle is stretched**: all queues stop together until the vector arrives. The program sees the same cycles in the same order.
 
 So DDR can change how many clocks a run takes, never its results. A run at 40% DDR efficiency and 90 clocks of latency gives the same tokens (M). The ISS, which has no clocks, reports a late stream as `OTS-E-TIM-001`.
@@ -180,7 +180,7 @@ The stream registers do not fit as flip-flops. Two rows of 32 streams, 45 positi
 
 They are held in block RAM instead. A value written at gap *g* in cycle *c* is visible at gap *G* in cycle *t* when *G − t = g − c*. That difference, the diagonal, is constant while the value flows, so a value never has to move. There are 4,096 slots of {row, stream, diagonal mod 64}, in four banks.
 
-**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring the schedule's own demand to 1.04 (M). The built core starts operations at fixed clock offsets, which costs about two more clocks per 16 cycles with the best slice order found, and needs 1.27 in the LM head overall:
+**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring the schedule's own demand to 1.04 (M). The built core starts operations at fixed clock offsets, which costs about two more clocks per 16 cycles with the best slice order found, and needs 1.29 in the LM head overall:
 
 1. **Rotated banks:** bank = (stream + diagonal) mod 4. Consecutive vectors on one stream then use different banks.
 2. **Late matrix reads:** `LW`, `IW` and `ABC` read their operands with leftover ports, up to 14 cycles late. This is safe because nothing writes downstream of the matrix unit, so a slot is not reused for at least 21 cycles.
@@ -255,7 +255,7 @@ Every matrix–vector product uses the same loop:
 
 **Program text.** `Repeat` cannot space operations 64 cycles apart, so the `ABC` and `ACC` queues fetch their text with `Ifetch` from one SRAM slice, in chunks that repeat. No program text comes from DDR while weights stream. The LM head, 804,352 vectors, is a single stage.
 
-The core needs 1.27 clocks per architectural cycle in the LM head (M), so it takes 0.79 weight vectors per clock. That is close to what DDR3 can sustain; memory and core are roughly balanced.
+The core needs 1.29 clocks per architectural cycle in the LM head (M), so it takes 0.78 weight vectors per clock. That is close to what DDR3 can sustain; memory and core are roughly balanced.
 
 ## 8. The program
 
@@ -287,22 +287,22 @@ Clocks per stage of one generated token in the simulated core, with ingress data
 
 | Per generated token | Clocks | Share |
 |---|---:|---:|
-| `head` | 1,019 K | 54% |
-| `expand`, `contract` | 324 K | 17% |
-| `queries`, `out` | 165 K | 9% |
-| `exponentials`, `softmax` | 156 K | 8% |
-| `scores`, `attention` | 101 K | 5% |
-| Everything else | 129 K | 7% |
-| **Total** | **1,895 K** | |
+| `head` | 1,038 K | 54% |
+| `expand`, `contract` | 330 K | 17% |
+| `queries`, `out` | 168 K | 9% |
+| `exponentials`, `softmax` | 157 K | 8% |
+| `scores`, `attention` | 107 K | 6% |
+| Everything else | 131 K | 7% |
+| **Total** | **1,932 K** | |
 
 The complete board logic, with its DMA engine and a memory that accepts a command in a random part of the clocks and answers after 40:
 
 | Memory efficiency | Clocks per generated token | Clocks per prompt token | At 100 MHz |
 |---:|---:|---:|---|
-| 100% | 1,899 K | 879 K | 53 and 114 tokens/s |
-| 85% | 1,901 K | 881 K | 53 and 114 tokens/s |
-| 75% | 2,006 K | 931 K | 50 and 107 tokens/s |
-| 60% | 2,423 K | 1,081 K | 41 and 93 tokens/s |
+| 100% | 1,935 K | 897 K | 52 and 112 tokens/s |
+| 85% | 1,937 K | 899 K | 52 and 111 tokens/s |
+| 75% | 2,015 K | 941 K | 50 and 106 tokens/s |
+| 60% | 2,427 K | 1,084 K | 41 and 92 tokens/s |
 
 The clock rate and the DDR efficiency are assumptions that only the board can confirm. The first token also needs the prompt's time, and booting takes under a thousand clocks.
 
@@ -328,19 +328,19 @@ Synthesis of all the RTL with Yosys (M). LUTs include carry cells and distribute
 
 | Block | LUT | Flip-flops | Block RAM | DSP |
 |---|---:|---:|---:|---:|
-| VXM, eight lanes | 30.5 K | 19.0 K | 0 | 32 |
+| VXM, eight lanes | 28.3 K | 19.0 K | 0 | 32 |
 | Transcendental unit | 4.3 K | 9.9 K | 6 | 93 |
-| MXM and accumulators | 12.0 K | 13.0 K | 17 | 68 |
+| MXM and accumulators | 11.7 K | 13.0 K | 17 | 68 |
 | SXM | 1.9 K | 0.6 K | 0 | 0 |
 | Stream registers and SRAM | 4.6 K | 8.7 K | 156 | 0 |
-| Queue generators | 35.0 K | 10.6 K | 44 | 0 |
-| Issue stage, ingress and egress | 4.0 K | 5.0 K | 16 | 0 |
+| Queue generators | 37.1 K | 11.3 K | 44 | 0 |
+| Issue stage, ingress and egress | 3.8 K | 5.0 K | 16 | 0 |
 | DMA engine, sequencer, UART | 4.6 K | 4.3 K | 2 | 4 |
-| **Prototype** | **97 K** | **71 K** | **241** | **197** |
+| **Prototype** | **96 K** | **72 K** | **241** | **197** |
 | DDR3 controller (S) | 3.4 K | 5.8 K | 24 | 0 |
-| **Total** | **100 K (73%)** | **77 K (56%)** | **265 (78%)** | **197 of 298 (66%)** |
+| **Total** | **100 K (72%)** | **77 K (56%)** | **265 (78%)** | **197 of 298 (66%)** |
 
-The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 76% with the controller. Gowin's own synthesis will differ.
+The open-source packer counts 100 K LUTs for the prototype alone, because it uses some LUTs to route signals. That gives about 75% with the controller. Gowin's own synthesis will differ.
 
 **Timing.** Every unit was placed and routed by itself with the open-source tools, between registers (M, one seed):
 
@@ -359,7 +359,7 @@ The open-source packer counts 100 K LUTs for the prototype alone, because it use
 
 The control logic is the limit, not the arithmetic. **These are upper bounds:** in the complete design the wires are longer and the logic is denser. The clock of the complete design is not known yet, and the open-source timing model is approximate, so 100 MHz remains a target for a Gowin build.
 
-A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh).
+A separate experiment pinned a skeleton of the datapath to the floorplan; it routed completely at 108 MHz (M). Its sources, and [`place.py`](../opentsp-fpga/floorplan/place.py), which pins the block RAMs of the real netlist in the same way, are in [`opentsp-fpga/floorplan`](../opentsp-fpga/floorplan/run.sh). The board build does not pass the floorplan to Gowin EDA yet: its constraints need the block names that Gowin's own synthesis gives, so for now its placer works freely.
 
 If the design does not reach its clock, the reserve is a **lower core clock** for everything, including DDR3: the design has a single clock domain, and speed falls in proportion. A 16-lane dot engine or four VXM lanes would save logic, but no reduction is needed for size.
 
