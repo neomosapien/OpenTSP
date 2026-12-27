@@ -56,22 +56,22 @@ module iq_store #(
         end
     end
 
-    // Two units may be on their way when the consumer stops, so three registers catch them.
+    // Two units may be on their way when the consumer stops, so four registers catch them.
     logic [QB-1:0] q;
     logic [7:0] next, taken;
     logic [1:0] coming;                                  // reads in the RAM's two stages
     logic [31:0] ram, out;
-    logic [2:0][31:0] fifo;
-    logic [1:0] count;
+    logic [3:0][31:0] fifo;
+    logic [2:0] count;
     logic issue;
     logic [2:0] room;
-    assign room = {1'b0, count} + 3'(coming[0]) + 3'(coming[1]) - 3'(take);
-    assign issue = next != written[q] & room < 3 & !open;
+    assign room = count + 3'(coming[0]) + 3'(coming[1]);                     // without `take`, which is known late
+    assign issue = next != written[q] & room < 4 & !open;
     assign unit_valid = count != 0;
     assign unit_data = fifo[0];
     assign none_left = taken == written[q];
-    logic [1:0] after;
-    assign after = count - 2'(take);
+    logic [2:0] after;
+    assign after = count - 3'(take);
     always_ff @(posedge clk) begin
         ram <= mem[{side, q, next[6:0]}];
         out <= ram;
@@ -79,10 +79,10 @@ module iq_store #(
         if (issue) next <= next + 8'd1;
         if (take) begin
             taken <= taken + 8'd1;
-            fifo <= {32'b0, fifo[2:1]};
+            fifo <= {32'b0, fifo[3:1]};
         end
-        if (coming[1]) fifo[after] <= out;
-        count <= after + 2'(coming[1]);
+        if (coming[1]) fifo[after[1:0]] <= out;
+        count <= after + 3'(coming[1]);
         if (open) begin
             q <= queue;
             next <= at;

@@ -3,6 +3,7 @@ mul.sv
 mxm_dot.sv
 vxm_lane.sv
 vxm_func.sv
+pick.sv
 event_head.sv
 iq_store.sv
 mem_queues.sv

@@ -44,6 +44,10 @@ module mem_queues (
     logic [T-1:0] w_at[16];                                                  // of the waiting loop's first
     logic [NP-1:0][3:0] last, zero, near;                                    // per level: at its last iteration; index 0; D below 4
     logic [NP-1:0][3:0] one, w_one, w_near;                                  // one: the level has a single iteration
+    // from `last`, a clock later but before the next reference: the level that advances, whether none does, and whether what
+    // follows is not known yet and may be close
+    logic [NP-1:0][1:0] level_of;
+    logic [NP-1:0] ends, soon;
 
     // -- the decoder
     logic [NQ-1:0][7:0] rd;
@@ -141,43 +145,41 @@ module mem_queues (
     logic running;
     logic [3:0] p0, p1;
     logic [1:0] k0, k1;
-    logic issue, v1, wait_level;
+    logic issue, v1, soon0, more;
     logic [3:0] one1;
     logic [T-1:0] t1;
     logic [16:0] index1;
     logic [15:0] index[64];
     logic advance, unknown, filler, finished, closing;
     logic [3:0] since;
-    logic [NP-1:0] rest, idle_waiting;
+    logic [NP-1:0] rest, idle_waiting, grant;
     logic any_due;
-    always_comb begin
-        p0 = '0;
-        any_due = 1'b0;
-        for (int p = NP - 1; p >= 0; p--)
-            if (due[p]) begin
-                p0 = 4'(p);
-                any_due = 1'b1;
-            end
-        k0 = !last[p0][0] ? 2'd0 : !last[p0][1] ? 2'd1 : !last[p0][2] ? 2'd2 : 2'd3;
-    end
+    pick #(.N(NP)) u_due (.v(due), .d(soon), .any(any_due), .more, .index(p0), .first(grant), .y(soon0));
+    assign k0 = level_of[p0];
+    always_ff @(posedge clk)
+        for (int p = 0; p < NP; p++) begin
+            level_of[p] <= !last[p][0] ? 2'd0 : !last[p][1] ? 2'd1 : !last[p][2] ? 2'd2 : 2'd3;
+            ends[p] <= &last[p];
+            soon[p] <= !last[p][0] ? near[p][0] : !last[p][1] ? near[p][1] : !last[p][2] ? near[p][2] : !last[p][3] ? near[p][3] : waiting[p];
+        end
     assign issue = any_due & out_ready;
     assign lv_ra = {p0, side[p0], k0};
-    assign rest = due & ~(NP'(issue) << p0);
+    assign rest = due & ~(grant & {NP{out_ready}});
     assign idle_waiting = ~active & waiting;
-    // one waiting loop at a time becomes active
-    logic [3:0] pa;
-    logic activate;
-    assign activate = |idle_waiting & !v1;
-    always_comb begin
-        pa = '0;
-        for (int p = NP - 1; p >= 0; p--) if (idle_waiting[p]) pa = 4'(p);
+    // one waiting loop at a time becomes active, in the clock after it is chosen
+    logic [3:0] pa, pa_next;
+    logic activate, any_waiting;
+    logic [T-1:0] w_at0;
+    pick #(.N(NP)) u_waiting (.v(idle_waiting), .d('0), .any(any_waiting), .more(), .index(pa_next), .first(), .y());
+    always_ff @(posedge clk) begin
+        activate <= any_waiting & !activate & !restart & !reset;
+        pa <= pa_next;
+        w_at0 <= w_at[pa_next];
     end
-    // after this reference the path's next one is not known yet, and may be close
-    assign wait_level = issue & (last[p0] == 4'b1111 ? waiting[p0] : near[p0][k0]);
-    logic hold;                                                              // the same, one clock later
-    assign unknown = |idle_waiting | wait_level | hold | busy | any_want;
+    logic hold;                                                              // soon0, one clock later
+    assign unknown = |idle_waiting | hold | busy | any_want;
     assign finished = !unknown & active == 0 & !v1;
-    assign advance = running & rest == 0 & !unknown & out_ready;
+    assign advance = running & !more & !soon0 & !unknown & out_ready;
     assign filler = running & since == 15 & !any_due & out_ready;
     assign closing = running & finished & !any_due & out_ready & !filler;
 
@@ -267,10 +269,13 @@ module mem_queues (
             near[pa] <= w_near[pa];
             one[pa] <= w_one[pa];
         end
-        if (activate | v1) at[v1 ? p1 : pa] <= v1 ? t1 + T'(lv[46:30]) : w_at[pa];
-        if (issue) begin
-            if (last[p0] == 4'b1111) active[p0] <= 1'b0;
-            first[p0] <= 1'b0;
+        for (int p = 0; p < NP; p++) begin
+            if (v1 & p1 == 4'(p)) at[p] <= t1 + T'(lv[46:30]);
+            else if (activate & pa == 4'(p)) at[p] <= w_at0;
+            if (grant[p] & out_ready) begin
+                if (ends[p]) active[p] <= 1'b0;
+                first[p] <= 1'b0;
+            end
         end
         if (v1) begin
             for (int i = 0; i < 4; i++) begin
@@ -305,8 +310,8 @@ module mem_queues (
     logic zero1;
     assign index1 = zero1 ? '0 : {1'b0, index_old};
     always_ff @(posedge clk) begin
-        v1 <= issue & last[p0] != 4'b1111 & !restart;
-        hold <= wait_level;
+        v1 <= issue & !ends[p0] & !restart;
+        hold <= issue & soon0;
         p1 <= p0;
         k1 <= k0;
         t1 <= now;
@@ -323,7 +328,7 @@ module mem_queues (
             now1 <= now1 + 1'b1;
         end
         for (int p = 0; p < NP; p++) due[p] <= advance ? active[p] & at[p] == now1 & !(v1 & p1 == 4'(p)) : rest[p];
-        since <= (issue | filler ? 4'd0 : since) + 4'(advance);
+        since <= any_due | since == 15 ? (out_ready & running ? 4'(advance) : since) : advance ? since + 4'd1 : since;
         if (reset | restart) begin
             v1 <= 1'b0;
             hold <= 1'b0;

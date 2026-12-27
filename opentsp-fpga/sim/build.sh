@@ -12,7 +12,7 @@ out=${1:?build directory}; kind=${2:?core, cells, board or top}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 "${PYTHON:-python3}" "$rtl/tables.py" > "$out/tables.sv"
 mapfile -t files < <(sed "s|^|$rtl/|" "$rtl/files.txt")
-options=(-Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME -Wno-WIDTHEXPAND)
+options=(-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-DECLFILENAME -Wno-WIDTHEXPAND)
 flags="-O2 -DDIVISOR=8"
 case $kind in
     core) top=tang_core; main=core.cpp; options+=(-DTANG_CHECK -I"$here") ;;

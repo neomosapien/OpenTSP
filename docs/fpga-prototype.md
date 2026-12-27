@@ -180,7 +180,7 @@ The stream registers do not fit as flip-flops. Two rows of 32 streams, 45 positi
 
 They are held in block RAM instead. A value written at gap *g* in cycle *c* is visible at gap *G* in cycle *t* when *G − t = g − c*. That difference, the diagonal, is constant while the value flows, so a value never has to move. There are 4,096 slots of {row, stream, diagonal mod 64}, in four banks.
 
-**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring the schedule's own demand to 1.04 (M). The built core reaches 1.27, because an operation also waits for its fixed register stages:
+**Bank choice matters.** With bank = stream mod 4, the weight loop needs 1.78 clocks per cycle, because its streams keep hitting the same banks (M). Two rules bring the schedule's own demand to 1.04 (M). The built core starts operations at fixed clock offsets, which costs about two more clocks per 16 cycles with the best slice order found, and needs 1.27 in the LM head overall:
 
 1. **Rotated banks:** bank = (stream + diagonal) mod 4. Consecutive vectors on one stream then use different banks.
 2. **Late matrix reads:** `LW`, `IW` and `ABC` read their operands with leftover ports, up to 14 cycles late. This is safe because nothing writes downstream of the matrix unit, so a slot is not reused for at least 21 cycles.

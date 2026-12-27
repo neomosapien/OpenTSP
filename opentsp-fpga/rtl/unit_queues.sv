@@ -49,6 +49,9 @@ module unit_queues #(
     logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4
     logic [NQ-1:0] fetch, w_fetch;                                           // the run is an Ifetch
     logic [NQ-1:0] fetching;                                                 // text is on its way
+    logic [NQ-1:0] every;                                                    // the run's gap is one cycle
+    logic text_ended;
+    logic [QB-1:0] text_last;
     logic [NQ-1:0][4:0] patience;                                            // cycles until it may be needed
 
     // -- the decoder
@@ -68,8 +71,9 @@ module unit_queues #(
     logic [4:0] r_gap;
     logic [T-1:0] r_span;
 
+    logic [NQ-1:0] behind;                                                   // there is text to read; a clock late
     for (genvar i = 0; i < NQ; i++) begin : g_want
-        assign want[i] = rd[i] != written[i] & !(blocked[i] & waiting[i]);
+        assign want[i] = behind[i] & !(blocked[i] & waiting[i]);
     end
     logic [QB-1:0] pick;
     logic any_want, start;
@@ -106,43 +110,40 @@ module unit_queues #(
 
     // -- local time
     logic [T-1:0] now, now1;
-    logic running, any_due, issue, advance, unknown, filler, finished, closing, hold, wait_next, late;
+    logic running, any_due, more, soon0, issue, advance, unknown, filler, finished, closing, hold, late;
     logic [QB-1:0] q0, q1;
     logic [3:0] since;
     logic v1;
-    logic [NQ-1:0] rest, limit, idle, text_left;
-    always_comb begin
-        q0 = '0;
-        any_due = 1'b0;
-        for (int i = NQ - 1; i >= 0; i--)
-            if (due[i]) begin
-                q0 = QB'(i);
-                any_due = 1'b1;
-            end
-    end
+    logic [NQ-1:0] rest, limit, idle, text_left, soon, grant;
+    logic [3:0] q0_wide;
+    pick #(.N(NQ)) u_due (.v(due), .d(soon), .any(any_due), .more, .index(q0_wide), .first(grant), .y(soon0));
+    assign q0 = QB'(q0_wide);
     assign issue = any_due & out_ready;
-    // one waiting run at a time becomes active
+    // one waiting run at a time becomes active, in the clock after it is chosen
     logic [NQ-1:0] idle_waiting;
     logic [QB-1:0] qa;
-    logic activate;
+    logic [3:0] qa_next;
+    logic activate, any_waiting;
+    logic [T-1:0] w_at0;
     assign idle_waiting = ~active & waiting;
-    assign activate = |idle_waiting & !v1;
-    always_comb begin
-        qa = '0;
-        for (int i = NQ - 1; i >= 0; i--) if (idle_waiting[i]) qa = QB'(i);
+    pick #(.N(NQ)) u_waiting (.v(idle_waiting), .d('0), .any(any_waiting), .more(), .index(qa_next), .first(), .y());
+    always_ff @(posedge clk) begin
+        activate <= any_waiting & !activate & !restart & !reset;
+        qa <= QB'(qa_next);
+        w_at0 <= w_at[QB'(qa_next)];
     end
-    assign rest = due & ~(NQ'(issue) << q0);
-    // after this instruction the queue's next one is not known yet: it is in the text, or it may be close
-    assign wait_next = issue & (single[q0] ? waiting[q0] | text_left[q0] : near[q0] & !burst[q0]);
+    assign rest = due & ~(grant & {NQ{out_ready}});
     for (genvar i = 0; i < NQ; i++) begin : g_limit
         assign idle[i] = !active[i] & !waiting[i];
-        assign text_left[i] = rd[i] != written[i] | (busy & q == QB'(i));
+        assign text_left[i] = behind[i] | (busy & q == QB'(i));
+        // after an instruction the queue's next one is not known yet: it is in the text, or it may be close
+        assign soon[i] = single[i] ? waiting[i] | text_left[i] : near[i] & !burst[i];
         assign limit[i] = idle[i] & fetching[i] & patience[i] == 0;          // the next cycle may need text that is still missing
     end
     assign late = |limit;
-    assign unknown = |idle_waiting | |(idle & text_left) | wait_next | hold;
+    assign unknown = |idle_waiting | |(idle & text_left) | hold;
     assign finished = !unknown & !busy & active == 0 & fetching == 0 & !v1;
-    assign advance = running & rest == 0 & !unknown & !late & out_ready;
+    assign advance = running & !more & !soon0 & !unknown & !late & out_ready;
     // a wait is announced when it gets long, and before a stop: what this generator waits for may need the machine to go on
     assign filler = running & (since == 15 | (late & since != 0)) & !any_due & out_ready;
     assign closing = running & finished & !any_due & out_ready & !filler;
@@ -235,17 +236,22 @@ module unit_queues #(
             first[qa] <= 1'b1;
             single[qa] <= w_single[qa];
             near[qa] <= w_near[qa];
+            every[qa] <= w_burst[qa];
             fetch[qa] <= w_fetch[qa];
             burst[qa] <= 1'b0;
         end
-        if (activate | v1) at[v1 ? q1 : qa] <= v1 ? t1 + T'(count1[4:0]) : w_at[qa];
+        for (int i = 0; i < NQ; i++) begin
+            if (v1 & q1 == QB'(i)) at[i] <= t1 + T'(count1[4:0]);
+            else if (activate & qa == QB'(i)) at[i] <= w_at0;
+            behind[i] <= rd[i] != written[i] | restart;
+        end
         if (issue) begin
             if (single[q0]) active[q0] <= 1'b0;
             else begin
                 first[q0] <= 1'b0;
                 running_counts[q0] <= {run0[16:5] - 12'd1, run0[4:0]};
                 single[q0] <= run0[16:5] == 2;
-                burst[q0] <= run0[4:0] == 1;
+                burst[q0] <= every[q0];
             end
         end
         for (int i = 0; i < NQ; i++) if (advance & patience[i] != 0) patience[i] <= patience[i] - 5'd1;
@@ -254,7 +260,9 @@ module unit_queues #(
             patience[q0] <= 5'(D_FETCH) - 5'(advance);
             if (fetching[q0]) error <= 1'b1;                                         // one fetch at a time
         end
-        if (text_end) fetching[text_queue] <= 1'b0;
+        text_ended <= text_end;                                              // when `behind` shows the text
+        text_last <= text_queue;
+        if (text_ended) fetching[text_last] <= 1'b0;
 
         if (reset | restart) begin
             busy <= 1'b0;
@@ -278,7 +286,7 @@ module unit_queues #(
     logic [5:0] e_now;
     always_ff @(posedge clk) begin
         v1 <= issue & !single[q0] & !restart;
-        hold <= wait_next;
+        hold <= issue & soon0;
         q1 <= q0;
         t1 <= now;
         count1 <= run0;
@@ -287,9 +295,9 @@ module unit_queues #(
             now1 <= now1 + 1'b1;
         end
         for (int i = 0; i < NQ; i++)
-            due[i] <= advance ? active[i] & (at[i] == now1 | (burst[i] & !(issue & q0 == QB'(i) & single[i]))
-                                             | (issue & q0 == QB'(i) & !single[i] & run0[4:0] == 1)) : rest[i];
-        since <= (issue | filler ? 4'd0 : since) + 4'(advance);
+            due[i] <= advance ? active[i] & (at[i] == now1 | (burst[i] & !(grant[i] & single[i]))
+                                             | (grant[i] & out_ready & !single[i] & every[i])) : rest[i];
+        since <= issue | filler ? 4'(advance) : advance ? since + 4'd1 : since;
         if (reset | restart) begin
             v1 <= 1'b0;
             hold <= 1'b0;

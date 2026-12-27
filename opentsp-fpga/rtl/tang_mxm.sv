@@ -49,7 +49,7 @@ module tang_mxm (
     logic [1:0] head_row;
     assign {head_group, head_buffer, head_row} = iw_fifo[iw_rp[1:0]][20:0];
     logic [2:0] iw_fill;
-    assign iw_fill = iw_wp - iw_rp;
+    always_ff @(posedge clk) iw_fill <= reset ? '0 : iw_fill + 3'(iw_push) - 3'(iw_last);
     assign iw_room = iw_fill < 2;
     assign iw_pending = iw_fill != 0;
     assign iw_overdue = iw_fill > 1 | (iw_pending & age >= 12);
@@ -74,11 +74,11 @@ module tang_mxm (
     logic [1:0] id;                                                          // of the product in the engine
     logic [3:0] e_buffer;
     logic [5:0] e_rows;
-    assign abc_room = job_wp - job_rp < 3'd3;
     assign beyond = installed - job_installs;
     assign start = job_rp != x_wp & !beyond[2] & (!run | r == 31);
     logic [2:0] job_fill;
-    assign job_fill = job_wp - job_rp;
+    assign abc_room = job_fill < 3'd3;
+    always_ff @(posedge clk) job_fill <= reset ? '0 : job_fill + 3'(abc_push) - 3'(start);
 
     logic [3:0] ready;                                                       // the product's first row is out
     logic [22:0] commits;                                                    // ABCs of the last cycles, newest first

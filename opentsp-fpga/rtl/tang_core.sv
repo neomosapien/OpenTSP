@@ -281,9 +281,10 @@ module tang_core (
 
     // -- the host's vectors: a result like the switch unit's
     logic [9:0] ingress_have;
+    logic ingress_some;                                                      // not zero
     logic rx_can, rx_go;
     logic [3:0] common_claim;                                                // write banks that the switch unit or the host asks for
-    assign rx_can = c_due & c_rx & ingress_have != 0 & !x_writes;
+    assign rx_can = c_due & c_rx & ingress_some & !x_writes;
     assign rx_go = rx_can & (cg_banks & common_taken) == 0;
     assign common_claim = x_writes ? ud_banks : rx_can ? cg_banks : 4'd0;
 
@@ -478,6 +479,7 @@ module tang_core (
         in_put1 <= in_put;
         in_level <= in_level + 10'(in_put) - 10'(rx7);
         ingress_have <= ingress_have + 10'(in_put1) - 10'(rx_go);
+        ingress_some <= in_put1 | ingress_have > 1 | (ingress_have == 1 & !rx_go);
         in1 <= ingress[in_rp];
         in2 <= in1;
         if (reset) begin
@@ -485,6 +487,7 @@ module tang_core (
             in_rp <= '0;
             in_level <= '0;
             ingress_have <= '0;
+            ingress_some <= 1'b0;
             in_put1 <= 1'b0;
         end
     end
@@ -492,7 +495,7 @@ module tang_core (
     logic out_pop, out_read, out_coming;
     logic [8:0] out_have;
     logic [255:0] out_ram;
-    assign egress_room = egress_used < 10'd500;
+    always_ff @(posedge clk) egress_room <= egress_used < 10'd500;           // twelve places in reserve
     assign out_pop = out_valid & out_ready;
     assign out_read = out_have != 0 & !out_coming & (!out_valid | out_pop);
     always_ff @(posedge clk) begin
