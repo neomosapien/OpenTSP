@@ -86,10 +86,11 @@ module tang_mxm (
     logic [22:0] commits;                                                    // ABCs of the last cycles, newest first
     logic abc_now;
     logic [4:0] newest;                                                      // the product of the newest ABC that has committed
-    assign acc_ready = ready[newest] & (!a_run | a_row == 31);
     logic done0;
     logic a_run;
     logic [4:0] a_row;
+    // as the next clock will find it; in the clock after `newest` moves it is not known yet
+    always_ff @(posedge clk) acc_ready <= ready[newest] & (!a_run | a_row >= 30) & !acc_push & !(advance & commits[22]) & !reset;
     logic [4:0] done_id;
     always_ff @(posedge clk) begin
         if (iw_push) begin

@@ -85,7 +85,7 @@ module tang_core (
     // What the current events are and need, from registers. Banks are of the stream registers: rd are read, wr written.
     logic [3:0][3:0] m_rd, m_wr;                                             // of a write into a slice, and of a read from one
     logic v_due, u_due, c_due;
-    logic v_can, v_fetch_due;                                                // v_can: an operation that could start now
+    logic v_can, v_can_serial, v_fetch_due;                                  // v_can: an operation that could start now; serial: no lane one
     logic [3:0] v_rd, v_fetch_rd;                                            // of its first operand
     logic u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can;
     logic [3:0] u_wr;                                                        // of the switch unit's result, if the unit is free
@@ -120,10 +120,10 @@ module tang_core (
         logic [3:0] w, w1;
         logic [73:0] d;
         logic [90:0] e, e1, n;
-        function automatic logic [10:0] classes(input logic [90:0] x);       // {bad, kind, ..., banks of a, banks of d}
+        function automatic logic [11:0] classes(input logic [90:0] x);       // {bad, kind, ..., banks of a, banks of d}
             logic f;
             f = x[89:88] == FETCH;
-            classes = {1'b1, f, !f, f ? x[7:4] : 4'd0, f ? 4'd0 : x[7:4]};
+            classes = {1'b1, f, !f, !f & x[89:88] != LANES, f ? x[7:4] : 4'd0, f ? 4'd0 : x[7:4]};
         endfunction
         unit_queues #(.NQ(16)) u_queues (.clk, .reset, .restart, .load_valid(load_v & load_ready), .load_queue(load_queue[3:0] ^ 4'd8), .load_unit,
                                          .load_ready(ready[4]), .text_valid(text_valid & !text_unit_queues), .text_queue, .text_unit,
@@ -134,10 +134,10 @@ module tang_core (
             v1 <= v & !restart & !reset;
             {k1, w1, e1} <= {k, w, e};
         end
-        event_head #(.W(91), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({v_due, v_fetch_due, v_can, v_fetch_rd, v_rd}), .data(v_event), .n_data(n), .h_class(classes(v_event)),
-                                     .n_class(classes(n)), .open_t({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}),
-                                     .open_n({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
+        event_head #(.W(91), .C(12)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
+                                     .due({v_due, v_fetch_due, v_can, v_can_serial, v_fetch_rd, v_rd}), .data(v_event), .n_data(n), .h_class(classes(v_event)),
+                                     .n_class(classes(n)), .open_t({2'b11, {2{v_ready_next}}, 4'hF, {4{v_ready_next}}}),
+                                     .open_n({2'b11, {2{v_ready_next}}, 4'hF, {4{v_ready_next}}}), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
     end
     if (1) begin : g_unit_queues
         logic v, r, v1;
@@ -213,11 +213,23 @@ module tang_core (
     // -- reservations: entry k is about the clock k clocks from now ------------------------------------------------------------------
     logic [3:0][W_TANH:0] slot;                                              // write stage of a stream register bank
     logic [W_TANH:0] turn_v, turn_s;                                         // the write is of lane results or serial results
-    function automatic logic clear_at(input logic [3:0][W_TANH:0] s, input logic [3:0] need, input int k);
-        clear_at = !((s[0][k] & need[0]) | (s[1][k] & need[1]) | (s[2][k] & need[2]) | (s[3][k] & need[3]));
-    endfunction
     logic [3:0] common_taken;
     assign common_taken = {slot[3][W_COMMON], slot[2][W_COMMON], slot[1][W_COMMON], slot[0][W_COMMON]};
+    // The same for the units, whose results also need the rotation. Entries move by one per clock and none is made at these
+    // places, so what a clock needs is known in the one before.
+    logic [3:0] lanes_taken;                                                 // for a lane operation that starts now, per bank
+    logic acc_fits;                                                          // for an accumulate
+    logic fold_fits;                                                         // for the fold of the Reduce at the head
+    logic func_fits;                                                         // for the function at the head, which has not just come
+    function automatic logic fits(input logic [3:0][W_TANH+1:0] s, input logic [W_TANH+1:0] t, input logic [3:0] need, input int k);
+        fits = !t[k] & !((s[0][k] & need[0]) | (s[1][k] & need[1]) | (s[2][k] & need[2]) | (s[3][k] & need[3]));
+    endfunction
+    logic [3:0][W_TANH+1:0] slot_next;                                       // entry k + 1 is about k clocks from the next one
+    logic [W_TANH+1:0] turn_next;
+    always_comb begin
+        for (int b = 0; b < 4; b++) slot_next[b] = {1'b0, slot[b]};
+        turn_next = {1'b0, turn_v | turn_s};
+    end
 
     // -- the vector unit's events ----------------------------------------------------------------------------------------------------
     logic [5:0] v_wait;                                                      // clocks until the unit can start again
@@ -232,22 +244,26 @@ module tang_core (
     logic v_fits, v_start, v_take, fold_out;
     always_comb begin
         case (v_kind)
-            LANES: v_fits = !turn_v[W_VXM] & !turn_s[W_VXM] & clear_at(slot, vd_banks, W_VXM);
-            FUNC: begin
-                case (v_fn[1:0])
-                    2'd0: v_fits = !turn_v[W_TANH] & !turn_s[W_TANH] & clear_at(slot, vd_banks, W_TANH);
-                    2'd1: v_fits = !turn_v[W_EXP] & !turn_s[W_EXP] & clear_at(slot, vd_banks, W_EXP);
-                    default: v_fits = !turn_v[W_RSQRT] & !turn_s[W_RSQRT] & clear_at(slot, vd_banks, W_RSQRT);
-                endcase
-                v_fits = v_fits & (serial_none | (!serial_acc & serial_room & (func_last == v_fn[1:0])));
-            end
+            LANES: v_fits = (vd_banks & lanes_taken) == 0;
+            FUNC: v_fits = func_fits & (serial_none | (!serial_acc & serial_room & (func_last == v_fn[1:0])));
             REDUCE: v_fits = serial_none;
             default: v_fits = 1'b0;
         endcase
     end
     assign v_ready_next = !v_start & v_wait <= 1 & (!v_open | (v_take & v_kind != REDUCE));
     assign v_start = v_can & v_fits;
-    assign fold_out = folded & clear_at(slot, vd_banks, W_FOLD) & !turn_v[W_FOLD] & !turn_s[W_FOLD];
+    assign fold_out = folded & fold_fits;
+    always_ff @(posedge clk) begin
+        for (int b = 0; b < 4; b++) lanes_taken[b] <= slot_next[b][W_VXM+1] | turn_next[W_VXM+1];
+        acc_fits <= fits(slot_next, turn_next, 4'b1111, W_ACC + 1);
+        fold_fits <= fits(slot_next, turn_next, vd_banks, W_FOLD + 1);
+        func_fits <= v_can_serial & !v_start & fits(slot_next, turn_next, vd_banks, (v_fn[1:0] == 0 ? W_TANH : v_fn[1:0] == 1 ? W_EXP : W_RSQRT) + 1);
+        if (reset | restart) begin
+            lanes_taken <= '0;
+            acc_fits <= 1'b1;
+            func_fits <= 1'b0;
+        end
+    end
     always_comb begin
         case (v_kind)
             LANES: v_take = v_operands == 1 ? v_start : v_open & v_part == v_operands - 2'd1;
@@ -347,8 +363,8 @@ module tang_core (
     // -- the unit events that read no streams now
     logic iw_push, acc_push;
     assign iw_push = u_iws_due & iw_room;
-    assign acc_push = u_acc_due & acc_ready & !turn_v[W_ACC] & !turn_s[W_ACC] & clear_at(slot, 4'b1111, W_ACC)
-                      & (serial_none | (serial_acc & serial_room)) & !(v_can & v_kind != LANES) & !(v_open & v_kind == REDUCE);
+    assign acc_push = u_acc_due & acc_ready & acc_fits
+                      & (serial_none | (serial_acc & serial_room)) & !v_can_serial & !(v_open & v_kind == REDUCE);
 
     // -- the end of a cycle
     logic busy, all_done, running;
