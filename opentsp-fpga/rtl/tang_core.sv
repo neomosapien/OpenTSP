@@ -88,8 +88,8 @@ module tang_core (
     logic v_can, v_fetch_due;                                                // v_can: an operation that could start now
     logic [3:0] v_rd, v_fetch_rd;                                            // of its first operand
     logic u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can;
-    logic [3:0] u_rd, u_fetch_rd, u_wr;                                      // of products and the switch unit, if they have room
-    logic c_send_due, c_rx_due;
+    logic [3:0] u_wr;                                                        // of the switch unit's result, if the unit is free
+    logic c_send_can, c_rx_due;
     logic [3:0] c_rd, c_wr;
     // whether there will be room in the next clock, if this one takes an event of the queue, and if not
     logic v_ready_next, abc_open_t, abc_open_n, switch_open_t, switch_open_n;
@@ -106,7 +106,7 @@ module tang_core (
                              .load_ready(ready[g]), .out_valid(v), .out_kind(k), .out_wait(w), .out_data(d), .out_ready(r),
                              .error(gen_error[g]));
         event_head #(.W(24), .C(8)) u_head (.clk, .restart(restart | reset), .in_valid(v), .in_kind(k), .in_wait(w), .in_data(d), .in_ready(r),
-                                     .due({m_rd[g], m_wr[g]}), .open_t('1), .open_n('1), .joins(), .data(m_event[g]), .n_data(n), .h_class(classes(m_event[g])),
+                                     .due({m_rd[g], m_wr[g]}), .open_t('1), .open_n('1), .data(m_event[g]), .n_data(n), .h_class(classes(m_event[g])),
                                      .n_class(classes(n)), .take(head_take[g]), .ok(head_ok[g]), .done(head_done[g]),
                                      .advance);
     end
@@ -137,7 +137,7 @@ module tang_core (
         event_head #(.W(91), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
                                      .due({v_due, v_fetch_due, v_can, v_fetch_rd, v_rd}), .data(v_event), .n_data(n), .h_class(classes(v_event)),
                                      .n_class(classes(n)), .open_t({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}),
-                                     .open_n({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}), .joins(), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
+                                     .open_n({2'b11, v_ready_next, 4'hF, {4{v_ready_next}}}), .take(head_take[4]), .ok(head_ok[4]), .done(head_done[4]), .advance);
     end
     if (1) begin : g_unit_queues
         logic v, r, v1;
@@ -145,19 +145,15 @@ module tang_core (
         logic [3:0] w, w1;
         logic [73:0] d;
         logic [58:0] e, e1, n;
-        function automatic logic [18:0] classes(input logic [58:0] x);       // {bad, kind, queue, s, d, banks of s, banks of d, 13 bits}
+        function automatic logic [10:0] classes(input logic [58:0] x);       // {bad, kind, queue, s, d, banks of s, banks of d, 13 bits}
             logic [2:0] kind;
             kind = x[57:55];
             classes = {1'b1, kind == U_IWS, kind == U_ACC, kind == U_FETCH, kind == U_ABC, kind == U_SXM, kind == U_MAP,
-                       kind == U_FETCH ? x[20:17] : 4'd0, kind == U_ABC | kind == U_SXM | kind == U_MAP ? x[20:17] : 4'd0,
                        kind == U_SXM ? x[16:13] : 4'd0};
         endfunction
-        function automatic logic [18:0] open(input logic [58:0] x, input logic abc, input logic switch);
-            open = {4'hF, abc, switch, switch, 4'hF, {4{x[57:55] == U_ABC ? abc : switch}}, {4{switch}}};
+        function automatic logic [10:0] open(input logic abc, input logic switch);
+            open = {4'hF, abc, switch, switch, {4{switch}}};
         endfunction
-        logic joins;
-        logic [18:0] h_open;                                                 // of the event that is at the head if none is taken
-        assign h_open = open(joins ? n : u_event, abc_open_n, switch_open_n);
         unit_queues #(.NQ(11)) u_queues (.clk, .reset, .restart, .load_valid(load_u & load_ready), .load_queue(load_unit_queue), .load_unit,
                                          .load_ready(ready[5]), .text_valid(text_valid & text_unit_queues), .text_queue, .text_unit,
                                          .text_end(text_end & text_unit_queues), .out_valid(v), .out_kind(k), .out_wait(w),
@@ -167,10 +163,10 @@ module tang_core (
             v1 <= v & !restart & !reset;
             {k1, w1, e1} <= {k, w, e};
         end
-        event_head #(.W(59), .C(19)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({u_due, u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can, u_fetch_rd, u_rd, u_wr}),
+        event_head #(.W(59), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
+                                     .due({u_due, u_iws_due, u_acc_due, u_fetch_due, u_abc_can, u_sxm_can, u_map_can, u_wr}),
                                      .data(u_event), .n_data(n), .h_class(classes(u_event)), .n_class(classes(n)),
-                                     .open_t(open(n, abc_open_t, switch_open_t)), .open_n(h_open), .joins, .take(head_take[5]), .ok(head_ok[5]), .done(head_done[5]), .advance);
+                                     .open_t(open(abc_open_t, switch_open_t)), .open_n(open(abc_open_n, switch_open_n)), .take(head_take[5]), .ok(head_ok[5]), .done(head_done[5]), .advance);
     end
     if (1) begin : g_link_queues
         logic v, r, v1;
@@ -190,8 +186,8 @@ module tang_core (
             {k1, w1, e1} <= {k, w, e};
         end
         event_head #(.W(21), .C(11)) u_head (.clk, .restart(restart | reset), .in_valid(v1), .in_kind(k1), .in_wait(w1), .in_data(e1), .in_ready(r),
-                                     .due({c_due, c_rx_due, c_send_due, c_wr, c_rd}), .data(c_event), .n_data(n), .h_class(classes(c_event)),
-                                     .n_class(classes(n)), .open_t('1), .open_n('1), .joins(), .take(head_take[6]), .ok(head_ok[6]), .done(head_done[6]), .advance);
+                                     .due({c_due, c_rx_due, c_send_can, c_wr, c_rd}), .data(c_event), .n_data(n), .h_class(classes(c_event)),
+                                     .n_class(classes(n)), .open_t({2'b11, egress_room, 8'hFF}), .open_n({2'b11, egress_room, 8'hFF}), .take(head_take[6]), .ok(head_ok[6]), .done(head_done[6]), .advance);
     end
 
     // -- the events, by field ------------------------------------------------------------------------------------------------------
@@ -274,8 +270,22 @@ module tang_core (
     assign v_reads = v_rd | later_banks;
     assign v_group = v_later ? later : va;
 
+    // -- slice references: a bank's port goes to the vector unit's operand, then to the lowest group that asks for it, then to others
+    logic [3:0] m_put, m_get;
+    logic [3:0] rd_used, wr_used;                                            // banks whose read or write port is not left for others
+    always_comb begin
+        rd_used = v_reads;
+        wr_used = common_taken;
+        for (int g = 0; g < 4; g++) begin
+            m_put[g] = (m_rd[g] & ~rd_used) != 0;
+            m_get[g] = (m_wr[g] & ~wr_used) != 0;
+            rd_used = rd_used | m_rd[g];
+            wr_used = wr_used | m_wr[g];
+        end
+    end
+
     // -- the shared stream register port: fetches, matrix products, the switch unit, the egress, and installs when nothing else reads
-    logic [1:0] second;                                                      // a fetch's second vector: 1 next cycle, 2 now
+    logic second_waits, second_now;                                          // a fetch's second vector: due in the next cycle, or in this
     logic [14:0] second_group;
     logic text_busy;
     assign switch_open_n = switch_wait <= 1;
@@ -287,15 +297,14 @@ module tang_core (
     logic x_second, x_vfetch, x_unit, x_send, x_any, x_go, x_writes, iw_go;
     logic [14:0] x_group, rd_group;
     logic [3:0] x_banks, iw_banks, second_banks;
-    logic fetch_ok;                                                          // no fetch is under way; a clock late when it rises
+    logic v_fetch, u_fetch;                                                  // a fetch is due and none under way; a clock late
     logic [1:0] switch_wait;                                                 // clocks until the switch unit can start
-    logic u_switch, u_can;
+    logic u_switch;
     assign u_switch = u_sxm_can | u_map_can;
-    assign u_can = u_abc_can | u_switch;
-    assign x_second = second == 2;
-    assign x_vfetch = v_fetch_due & fetch_ok;
-    assign x_unit = u_can | (u_fetch_due & fetch_ok);
-    assign x_send = c_send_due & egress_room;
+    assign x_second = second_now;
+    assign x_vfetch = v_fetch;
+    assign x_unit = u_abc_can | u_switch | u_fetch;
+    assign x_send = c_send_can;
     logic pick_v, pick_u, pick_c;
     assign pick_v = !x_second & x_vfetch;
     assign pick_u = !x_second & !x_vfetch & x_unit;
@@ -309,48 +318,30 @@ module tang_core (
         x_banks = x_second ? second_banks : x_vfetch ? v_fetch_rd : x_unit ? us_banks : x_send ? c_rd : 4'd0;
     end
     assign x_writes = pick_u & u_sxm_can;
-    // Whether each could go, before the choice among them; and the banks that any of them asks for, which the slices leave free.
+    // whether each could go, before the choice among them
     logic second_fits, vfetch_fits, unit_fits, send_fits;
-    assign second_fits = (second_banks & v_reads) == 0;
-    assign vfetch_fits = (v_fetch_rd & later_banks) == 0;                    // its event leaves no operation that wants to start
-    assign unit_fits = (us_banks & v_reads) == 0 & (u_wr & common_taken) == 0;
-    assign send_fits = (c_rd & v_reads) == 0;
-    logic [3:0] x_claim;
-    assign x_claim = (x_second ? second_banks : 4'd0) | (fetch_ok ? v_fetch_rd | u_fetch_rd : 4'd0) | u_rd | (egress_room ? c_rd : 4'd0);
+    assign second_fits = (second_banks & rd_used) == 0;
+    assign vfetch_fits = (v_fetch_rd & rd_used) == 0;
+    assign unit_fits = (us_banks & rd_used) == 0 & (u_wr & wr_used) == 0;
+    assign send_fits = (c_rd & rd_used) == 0;
     logic go_v, go_u, go_c;
     assign go_v = pick_v & vfetch_fits;
     assign go_u = pick_u & unit_fits;
     assign go_c = pick_c & send_fits;
     assign x_go = x_second ? second_fits : x_vfetch ? vfetch_fits : x_unit ? unit_fits : x_send & send_fits;
     logic fetch_go;
-    assign fetch_go = go_v | (go_u & u_fetch_due);
+    assign fetch_go = go_v | (go_u & u_fetch);
 
     // -- the host's vectors: a result like the switch unit's
     logic [9:0] ingress_have;
     logic ingress_some;                                                      // not zero
     logic rx_can, rx_go;
-    logic [3:0] common_claim;                                                // write banks that the switch unit or the host asks for
     assign rx_can = c_rx_due & ingress_some & !u_sxm_can;
-    assign rx_go = rx_can & (c_wr & common_taken) == 0;
-    assign common_claim = u_wr | (ingress_some ? c_wr : 4'd0);
+    assign rx_go = rx_can & (c_wr & wr_used) == 0;
 
-    // -- slice references
-    logic [3:0] m_put, m_get;
-    logic [3:0] put_claim, get_claim, rd_used, wr_used;
-    assign rd_used = v_reads | x_claim;
-    assign wr_used = common_claim | common_taken;
-    always_comb begin
-        put_claim = '0;
-        get_claim = '0;
-        for (int g = 0; g < 4; g++) begin                                    // the lowest that asks for a bank goes first
-            m_put[g] = (m_rd[g] & ~(rd_used | put_claim)) != 0;
-            m_get[g] = (m_wr[g] & ~(wr_used | get_claim)) != 0;
-            put_claim = put_claim | m_rd[g];
-            get_claim = get_claim | m_wr[g];
-        end
-    end
+    // -- installs
     assign iw_banks = banks(iw_group);
-    assign iw_go = iw_pending & !x_any & (iw_banks & (v_reads | put_claim)) == 0;
+    assign iw_go = iw_pending & !x_any & (iw_banks & rd_used) == 0;
     assign rd_group = x_any ? x_group : iw_group;
 
     // -- the unit events that read no streams now
@@ -364,7 +355,7 @@ module tang_core (
     logic [4:0] quiet;
     assign head_take = {rx_go | go_c, iw_push | acc_push | go_u, v_take | go_v, m_put | m_get};
     assign all_done = &head_done;
-    assign advance = &head_ok & (second != 2 | x_go) & !iw_overdue & !all_done & !restart;
+    assign advance = &head_ok & (!second_now | second_fits) & !iw_overdue & !all_done & !restart;
     assign cycle_end = advance;
 
     logic v_starts_serial;
@@ -387,10 +378,11 @@ module tang_core (
         if (v_open & v_kind == REDUCE) v_wait <= v_take ? 6'd3 : 6'd63;
         folded <= (folded | fold_done) & !fold_out;
         switch_wait <= go_u & u_switch ? 2'd3 : switch_wait == 0 ? 2'd0 : switch_wait - 2'd1;
-        fetch_ok <= !fetch_go & !text_busy & second == 0;
+        v_fetch <= v_fetch_due & !fetch_go & !text_busy & !second_waits & !second_now;
+        u_fetch <= u_fetch_due & !fetch_go & !text_busy & !second_waits & !second_now & !v_fetch_due;
 
-        second <= x_second & x_go ? 2'd0 : fetch_go ? (advance ? 2'd2 : 2'd1)
-                  : advance & second == 1 ? 2'd2 : second;
+        second_now <= advance ? fetch_go | second_waits : second_now & !second_fits;
+        second_waits <= !advance & (fetch_go | second_waits);
         if (fetch_go) begin
             second_group <= go_v ? {va[14:9], va[8:3] - 6'd1, va[2:0]} : {us[14:9], us[8:3] - 6'd1, us[2:0]};
             second_banks <= go_v ? {va_banks[0], va_banks[3:1]} : {us_banks[0], us_banks[3:1]};
@@ -433,8 +425,10 @@ module tang_core (
             folded <= 1'b0;
             later_banks <= '0;
             switch_wait <= '0;
-            second <= '0;
-            fetch_ok <= 1'b1;
+            second_waits <= 1'b0;
+            second_now <= 1'b0;
+            v_fetch <= 1'b0;
+            u_fetch <= 1'b0;
             slot <= '0;
             turn_v <= '0;
             turn_s <= '0;
@@ -448,7 +442,7 @@ module tang_core (
         end
     end
     assign done = !running & !start;
-    assign busy = v_open | turn_v != 0 | turn_s != 0 | slot != 0 | second != 0 | !mxm_idle | text_busy | folded | func_busy;
+    assign busy = v_open | turn_v != 0 | turn_s != 0 | slot != 0 | second_waits | second_now | !mxm_idle | text_busy | folded | func_busy;
 
     // -- the stores ------------------------------------------------------------------------------------------------------------------
     logic [3:0][255:0] q, slice, wr_data;

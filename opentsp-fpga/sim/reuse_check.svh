@@ -58,7 +58,7 @@ always_ff @(posedge clk)
         end
         if (iw_push) for (int j = 0; j < 8; j++) reads({us[14], us[13:9] + 5'(2 * j), us[8:0]}, LATE);
         if ((pick_u | pick_v | pick_c) & x_go) reads(x_group, 0);
-        if (second != 0) reads(second_group, 0);
+        if (second_waits | second_now) reads(second_group, 0);
         if (x_go & x_writes) writes(ud, u_op == 2 ? D_SXM : D_CROSS);
         if (acc_push) writes(ud, D_ACC);
         if (rx_go) writes(cg, D_C2C);

@@ -47,8 +47,8 @@ module uart #(
 
     logic [7:0] fifo[16];
     logic [4:0] wp, rp;
-    assign room = wp - rp < 5'd15;
     always_ff @(posedge clk) begin
+        room <= wp - rp < 5'd12;                         // some bytes may still be on their way
         if (put) fifo[wp[3:0]] <= put_data;
         if (put) wp <= wp + 5'd1;
         if (tx_bit == 0) begin

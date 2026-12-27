@@ -46,12 +46,13 @@ module unit_queues #(
     logic [NQ-1:0][T-1:0] at;                                                // cycle of the next issue
     logic [T-1:0] w_at[1 << QB];                                             // of the waiting run's first
     logic [NQ-1:0] first;                                                    // the run has not issued yet
-    logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4
+    logic [NQ-1:0] single, w_single, near, w_near, w_burst;                  // one issue left; gap below 4, and no burst
+    logic [NQ-1:0] follows;                                                  // the queue has more after its run; a clock late
     logic [NQ-1:0] fetch, w_fetch;                                           // the run is an Ifetch
     logic [NQ-1:0] fetching;                                                 // text is on its way
     logic [NQ-1:0] every;                                                    // the run's gap is one cycle
-    logic text_ended, text_ended1;
-    logic [QB-1:0] text_last, text_last1;
+    logic [2:0] text_ended;
+    logic [2:0][QB-1:0] text_last;
     logic [NQ-1:0][4:0] patience;                                            // cycles until it may be needed
     logic [NQ-1:0] spent;                                                    // none
 
@@ -141,7 +142,9 @@ module unit_queues #(
         assign idle[i] = !active[i] & !waiting[i];
         assign text_left[i] = behind[i] | on[i];
         // after an instruction the queue's next one is not known yet: it is in the text, or it may be close
-        assign soon[i] = single[i] ? waiting[i] | text_left[i] : near[i] & !burst[i];
+        // (`follows` is late when a run starts to wait, but then the decoder has just been on the queue, and when text comes, but
+        // then `fetching` still holds)
+        assign soon[i] = single[i] ? follows[i] : near[i];
         assign limit[i] = idle[i] & fetching[i] & spent[i];          // the next cycle may need text that is still missing
     end
     assign late = |limit;
@@ -265,6 +268,7 @@ module unit_queues #(
             if (v1 & was[i]) at[i] <= t1 + T'(run1[4:0]);
             else if (starts[i]) at[i] <= w_at0;
             behind[i] <= rd[i] != written[i] | restart;
+            follows[i] <= waiting[i] | text_left[i];
             if (advance & !spent[i]) begin
                 patience[i] <= patience[i] - 5'd1;
                 spent[i] <= patience[i] == 1;
@@ -274,6 +278,7 @@ module unit_queues #(
                 active[i] <= !single[i];
                 single[i] <= run0[17];
                 burst[i] <= every[i];
+                near[i] <= near[i] & !every[i];
                 if (fetch[i]) begin
                     fetching[i] <= 1'b1;
                     patience[i] <= 5'(D_FETCH) - 5'(advance);
@@ -282,11 +287,9 @@ module unit_queues #(
                 end
             end
         end
-        text_ended <= text_end;                                              // until `unknown1` shows the text
-        text_last <= text_queue;
-        text_ended1 <= text_ended;
-        text_last1 <= text_last;
-        if (text_ended1) fetching[text_last1] <= 1'b0;
+        text_ended <= {text_ended[1:0], text_end};                           // until `follows` and `unknown1` show the text
+        text_last <= {text_last[1:0], text_queue};
+        if (text_ended[2]) fetching[text_last[2]] <= 1'b0;
 
         if (reset | restart) begin
             busy <= 1'b0;

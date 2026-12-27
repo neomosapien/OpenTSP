@@ -26,7 +26,6 @@ module event_head #(
     input  logic [C-1:0] n_class,
     input  logic [C-1:0] open_t,                         // open in the next clock, if an event is taken in this one, and if not
     input  logic [C-1:0] open_n,
-    output logic         joins,                          // the entry after it takes its place, though no event is taken
     input  logic         take,                           // the event is issued
     output logic         ok,
     output logic         done,                           // no event will follow
@@ -54,7 +53,7 @@ module event_head #(
     assign follow = n_valid & (!n_zero | n_kind == END);
     assign ok = h_valid & (h_kind == END | !zero | (follow & take));
 
-    logic pull;
+    logic joins, pull;                                   // joins: the next entry becomes the head, though no event is taken
     assign joins = n_valid & (!h_valid | (h_kind == WAIT & !count[4]));
     assign pull = wp != rp & (!n_valid | joins | take);
     assign total = count + {1'b0, n_wait};
