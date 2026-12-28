@@ -59,7 +59,6 @@ class Graph:
         self.done = set()
         self.attention = {}
         self.slot = self.token = None
-        self.mask = None
         self.table = None
         self.context = None
 
@@ -161,6 +160,7 @@ class Graph:
         weight, idx = self.match(i, 'take', 2, {'axis': 0})
         require(weight in self.a and idx < self.inputs and self.dims(idx) == (1,)
                 and self.dtype(idx) == 'i32' and self.dims(i) == (1, 256), 'invalid gather')
+        require(self.dtype(weight) == self.dtype(i) == 'f32', 'expected float embedding table')
         if idx == self.slot:
             require(self.dims(weight)[0] >= self.context, 'position table too short')
             op = 'position'
@@ -212,6 +212,9 @@ class Graph:
         self.done.add(i)
 
     def select(self):
+        names = [n['name'] for n in self.plan['inputs']]
+        require(len(names) == len(set(names)) and len(self.plan['names']) == len(set(self.plan['names'])),
+                'duplicate state port')
         for v, node in enumerate(self.nodes):
             if self.kind(v) == 'batch_product' and self.kind(node['args'][1]) != 'permute':
                 self.fuse_attention(v)
@@ -242,6 +245,7 @@ class Graph:
         require(all(self.kind(i) in ('argument', 'literal') or i in self.taken
                     for i in range(len(self.nodes))) or not extra, 'unused primitive outside live computation')
         self.vocab = self.a[self.table].shape[0]
+        require(len(self.attention) <= 64, 'sequencer layer counter would wrap')
         require(32 <= self.vocab <= 65535, 'unsupported vocabulary')
         self.uses = Counter(i for t in self.tasks for i in t.args)
         return self

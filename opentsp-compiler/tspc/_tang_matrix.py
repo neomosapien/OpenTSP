@@ -13,7 +13,7 @@ def streams(pattern):
         for q in RX[row]:
             if not left:
                 break
-            for period in (1, 2, 4, 8):
+            for period in (1, 2, 4):
                 if period > len(pattern):
                     continue
                 cover = next((i for i in range(period)
@@ -160,10 +160,11 @@ class Engine:
             stride = [(2, 1, second-1), (groups, 2, cols*block-2*second)]
         else:
             stride = [(groups, 1, cols*block-1)]
-        for k in range(0 if track else 4):
-            q = self.o+k
-            t = store+gap(q, 'E', False)-gap(106, 'E', True)
-            s.mem(q, t, True, 0, f'E:{k}', stride)
+        if not track:
+            for k in range(4):
+                q = self.o+k
+                t = store+gap(q, 'E', False)-gap(106, 'E', True)
+                s.mem(q, t, True, 0, f'E:{k}', stride)
         self.stats[name] = dict(blocks=blocks, products=blocks*(1+pair), groups=groups, cols=cols,
                                 words=blocks*block, iws=count, first_iws=first, abc=abc, acc=acc,
                                 fetches=s.fetched, store=store)

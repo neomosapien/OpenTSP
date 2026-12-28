@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -102,6 +103,15 @@ class TangTarget(unittest.TestCase):
         self.assertEqual((len(wire), checksum(wire)), (32*hdr["vectors"], hdr["checksum"]))
         for start, n, check in hdr["fixed"]:
             self.assertEqual(checksum(wire[start*32:(start+n)*32]), check)
+        # Cross-check the wire layout against the existing FPGA linker
+        # after compilation. It receives no input graph or schedule hints.
+        verify = self.work / "independent"
+        verify.mkdir()
+        for name in ("program.json", "ddr.bin"):
+            (verify / name).write_bytes((out / name).read_bytes())
+        subprocess.run([sys.executable, ROOT / "opentsp-fpga/program/image.py", verify], check=True)
+        self.assertEqual((verify / "image.bin").read_bytes(), wire)
+        self.assertEqual(json.loads((verify / "image.json").read_bytes()), hdr)
         head = struct.unpack_from("<8I", wire, hdr["header"]*32)
         self.assertEqual(head[3:5], (64, 65535))
         self.assertEqual(sum(x["groups"] for k, x in meta["matrices"].items() if k.startswith("lm")), 129)
@@ -126,6 +136,17 @@ class TangTarget(unittest.TestCase):
         compile_onnx(model(65, 128), prefill=model(65, 128, False), work_dir=out, config=cfg)
         self.run_image(out, [0], 1, [64])
         self.run_image(out, [0, 0], 1, [31])
+
+    def test_different_compute(self):
+        out = self.work / "modified"
+        graph = model(65, 64)
+        op = next(node for node in graph.graph.node if node.op_type == "Tanh")
+        op.op_type = "Neg"
+        artifact = compile_onnx(graph, work_dir=out, config=CONFIG, end_token=64)
+        ops = json.loads(artifact.path.read_bytes())["ops"]
+        self.assertEqual(ops["neg"], 1)
+        self.assertNotIn("tanh", ops)
+        self.run_image(out, [0], 3, [64])
 
     def test_reject(self):
         out = self.work / "bad"

@@ -2,7 +2,6 @@
 """Streaming lowering of the selected dataflow. One image contains both entry lists."""
 from collections import Counter
 import hashlib
-import json
 
 import numpy as np
 
@@ -205,7 +204,7 @@ class Lower:
         program['end_token'] = eos
         program['vocabulary'] = self.g.vocab
         image = link(program, self.ddr.raw, eos, dest)
-        report = dict(version=1, target='tang138k', profile=self.g.plan['machine'],
+        report = dict(version=1, target='tang138k', machine_sha256=self.g.plan['machine'],
                       source=self.g.plan['source'], policy='fp16-mxm32-fp32',
                       placement=self.mx.plan, image=image, stages=self.meta, weights=self.weights,
                       matrix_spills=self.spills, peak_temporary_words=self.arena.peak, cache=self.cache,
@@ -214,5 +213,4 @@ class Lower:
                       outputs=self.g.plan['names'], positions=self.g.context, vocabulary=self.g.vocab,
                       ops=dict(Counter(t.kind for t in self.g.tasks)), state_slice=self.g.fingerprint(),
                       prefill=len(program['prompt']), decode=len(program['generate']))
-        (dest/'lowering.json').write_text(json.dumps(report, indent=2)+'\n')
         return report

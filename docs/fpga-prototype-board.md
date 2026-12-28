@@ -2,7 +2,11 @@
 
 The [implementation notes](fpga-prototype.md) explain the two-superlane core, the board shim and the supported instruction subset. The steps below target **GW5AST-138B** in the `GW5AST-LV138FPG676AC1/I0` package with the 15-row-bit DDR3 interface. Confirm the board revision and memory geometry before programming a different board. The JTAG ID alone cannot select between B and C. The Hynix example name identifies the controller configuration used here. The package markings of the test board were inaccessible.
 
-## Build a separate model image
+## Compile a model image with TSPC
+
+The [Tang compiler guide](../opentsp-compiler/tspc/docs/tang/README.md) covers the ONNX input, optional RTL tuning, image checks and direct loading. Both generators below and in that guide use the same board ABI. Each generated image has its own checksum and header.
+
+## Build the separate hand-scheduled reference image
 
 Use the [TinyStories-8M checkpoint](https://huggingface.co/roneneldan/TinyStories-8M/tree/8612e3b15c66ffa94eaa6ee0de5c96edd2d630af) and its tokenizer. Install the toolchain described in the [testing guide](testing.md), NumPy, PyTorch and `tokenizers`. Run from the repository root. Set `CHECKPOINT` to the directory containing `pytorch_model.bin` and `tokenizer.json`, and `PKG` to an output directory outside the checkout.
 

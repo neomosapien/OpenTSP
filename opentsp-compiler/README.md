@@ -13,6 +13,10 @@ distribution and the wheel. Start with
 separate from an inference serving engine, claims no arbitrary model coverage,
 and carries no physical-device qualification.
 
+For the two-superlane FPGA, see [compile an ONNX step directly for the
+Tang sequencer](tspc/docs/tang/README.md). This experimental route requires
+the matching native tools and explicit acceptance of the MXM32 policy.
+
 For source import into checked IR-0, see the
 [native semantic importer](tspc/docs/native-import/README.md). For the opt-in
 version 2 deployment compiler with explicit logical stages, chip bindings,

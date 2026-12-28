@@ -10,6 +10,7 @@ Start with [installation](installation/README.md) and the
 [compile and run tutorials](tutorials/README.md). The following documents define
 current component behavior.
 
+- [Compile and run a TinyStories step on the Tang Mega 138K Pro](tang/README.md).
 - [Opt-in version 2 deployment compiler](pipeline/README.md) and [four-chip example](examples/pipeline.py).
 - [Supported subset and limitations](support/README.md), with a [machine-readable inventory](support.json).
 - [Numerical policy](numerics/README.md) covering source semantics, device arithmetic, and accuracy checks.

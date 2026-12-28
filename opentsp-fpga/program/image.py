@@ -58,12 +58,14 @@ def main(package):
         data = f.read()
     with open(os.path.join(package, "program.json")) as f:
         p = json.load(f)
-    text, header = program(p, len(data) // VECTOR)
+    text, header = program(p, len(data) // VECTOR, p.get("end_token", 50256))
     with open(os.path.join(package, "image.bin"), "wb") as f:
         f.write(data + text)
     image = data + text
     meta = {"header": header, "positions": p["positions"], "vectors": len(image) // VECTOR,
             "checksum": checksum(image)}
+    if "vocabulary" in p:
+        meta["vocabulary"] = p["vocabulary"]
     if "kv_vectors" in p:
         # The cache is written by a running program. Check the immutable prefix and suffix on every launch.
         lo, hi = p["kv_vectors"]

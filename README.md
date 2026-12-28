@@ -20,6 +20,7 @@ Version 0.1 gives you an executable architecture, tools to program it, and a fas
 | [Software toolchain](opentsp-sw-toolchain/README.md) | Assembler, ELF objects, Safetensors weights, multi-chip manifests, and Schedule Explorer | Develop a compiler for mapping models to scheduled TSP programs, a debugger for tracing incorrect results, and a profiler for finding underused resources. Explore domain-specific languages (DSLs) for streaming computation and scheduling. |
 | [Software simulation](opentsp-iss/README.md) | Cycle-aware Rust instruction-set simulator with diagnostics, traces, and activity reports | Improve simulation throughput to let developers iterate on larger workloads and more architecture variants. |
 | [Inference-engine integration](opentsp-vllm/README.md) | A working vLLM bridge with TinyStories on one simulated chip and GPT-2 small on four | Explore how runtime batching, KV-cache allocation, and prefix reuse can work with statically scheduled multi-chip pipelines. |
+| [Experimental compiler](opentsp-compiler/README.md) | Static model import, scheduled programs and an optional [Tang FPGA target](opentsp-compiler/tspc/docs/tang/README.md) | Compile a recurrent ONNX step into a board image and check it on the ISS and RTL. |
 | [FPGA prototyping](docs/fpga-prototype.md) | Two-superlane RTL subset, TinyStories-8M program and [Tang Mega 138K Pro build guide](docs/fpga-prototype-board.md) | Extend instruction coverage and compare the implementation with the architecture's conformance vectors. |
 
 ## Architecture inspiration

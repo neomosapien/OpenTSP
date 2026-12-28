@@ -87,6 +87,7 @@ def compile_onnx(source, *, work_dir, config, tools=None, prefill=None, end_toke
     if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
         raise CompilationError("ConflictingConstraints", "output", "use a new or empty output directory")
     try:
+        target.cache_clear()
         target()
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -122,8 +123,7 @@ def compile_onnx(source, *, work_dir, config, tools=None, prefill=None, end_toke
             summary.update(route="tang-stream", profile_sha256=SPEC_SHA, ir=hashes,
                            optimized=config.optimize, end_token=end_token,
                            tools=dict(zip(("import", "opt", "sched"), map(_tool_digest, programs))),
-                           artifacts={f.name: _digest(f) for f in sorted(bundle.iterdir())
-                                      if f.name != "lowering.json"})
+                           artifacts={f.name: _digest(f) for f in sorted(bundle.iterdir())})
             report = bundle / "lowering.json"
             report.write_text(json.dumps(summary, sort_keys=True, indent=2) + "\n")
             identity = _digest(report)
