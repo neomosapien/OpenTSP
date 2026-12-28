@@ -60,7 +60,7 @@ def run(population, count, feeds=variants):
     with ThreadPoolExecutor(max_workers=5) as pool:
         rows = [row for group in pool.map(compare, prepared) for row in group]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len(rows) == len({row["id"] for row in rows}) == count * 4, len(rows)
+    assert len(rows) == len({row["id"] for row in rows}) == count * d.VARIANTS_PER_CASE, len(rows)
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
     assert all(len(r["calls"]) >= 2 for r in rows)

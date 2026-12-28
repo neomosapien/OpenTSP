@@ -95,7 +95,7 @@ def run(operators, count):
     with ThreadPoolExecutor(max_workers=4) as pool:
         rows = [row for group in pool.map(check, population) for row in group]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len({r["id"] for r in rows}) == len(rows) == 4 * count, len(rows)
+    assert len({r["id"] for r in rows}) == len(rows) == d.VARIANTS_PER_CASE * count, len(rows)
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
     assert all((c["status"] or 0) == c["required"] and c["cycles"] > 0 and

@@ -411,7 +411,7 @@ class TestDeviceLoweringRegressions(unittest.TestCase):
             patch.object(compiler_device_upstream.d, "compile_program", side_effect=AssertionError("audit queue full")),
         ):
             rows = compiler_device_upstream.check(("ctrl/id100k", "numeric", graph, ([x], [x])))
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), d.VARIANTS_PER_CASE)
         for row in rows:
             self.assertIn("failure", row)
             self.assertIn("audit queue full", row["failure"])

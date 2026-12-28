@@ -217,7 +217,7 @@ class CumulativeCtestRegressionTest(unittest.TestCase):
             )
             with patch.object(compiler_device_upstream, "args", case_args, create=True):
                 rows = compiler_device_upstream.check(case)
-                self.assertEqual(len(rows), 4)
+                self.assertEqual(len(rows), d.VARIANTS_PER_CASE)
                 for row in rows:
                     self.assertEqual(row.get("oracle"), "onnx-reference-1e-5+stored-4dec")
                     self.assertNotIn("failure", row, row.get("failure"))

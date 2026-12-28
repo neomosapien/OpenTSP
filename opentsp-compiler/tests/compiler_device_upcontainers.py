@@ -315,7 +315,7 @@ if __name__ == "__main__":
                 rows.append(row)
             stream.flush()
         stream.write("\n]\n")
-    assert len({r["id"] for r in rows}) == len(rows) == 288, len(rows)
+    assert len({r["id"] for r in rows}) == len(rows) == 72 * d.VARIANTS_PER_CASE, len(rows)
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
     assert all(r["cycles"] > 0 for r in rows)

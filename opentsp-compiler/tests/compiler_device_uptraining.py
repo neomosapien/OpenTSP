@@ -69,8 +69,8 @@ if __name__ == "__main__":
             stream.flush()
         stream.write("\n]\n")
     assert {r["id"] for r in rows} == {
-        f"{c[0]}/{p}/{m}" for c in cases for p in ("ref", "mini") for m in ("mandatory", "selected")
+        f"{c[0]}/{p}/{m}" for c in cases for p in d.PROFILES for m in ("mandatory", "selected")
     }
-    assert len(rows) == 4 * 7
+    assert len(rows) == d.VARIANTS_PER_CASE * 7
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

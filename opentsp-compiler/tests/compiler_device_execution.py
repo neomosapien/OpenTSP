@@ -23,6 +23,10 @@ from compiler_device_image import verify_image, verify_images, verify_stream
 from compiler_onnx_import_check import model, tensor
 
 
+# Exercise both mandatory and selected lowering on each standard machine.
+VARIANTS_PER_CASE = 2 * len(PROFILES)
+
+
 def cases():
     # Reuse a non-final value, reverse one operand, return an input and
     # observe both an intermediate and its copy through different ports.
@@ -674,7 +678,7 @@ def run(population, expected_ids, challenges=None, *, bind=False, codes=None, va
     tools = [args.driver, args.opt, args.sched, Path(os.environ["OTS_ASM"]), Path(iss.load_binding().__file__)]
     report = dict(runs=runs, tools={path.name: digest(path.read_bytes()) for path in tools})
     args.report.write_text(json.dumps(report, indent=2) + "\n")
-    ids = {f"{name}/{p}/{m}" for name in expected_ids for p in ("mini", "ref") for m in ("mandatory", "selected")}
+    ids = {f"{name}/{p}/{m}" for name in expected_ids for p in PROFILES for m in ("mandatory", "selected")}
     assert len(runs) == len(ids) and {r["id"] for r in runs} == ids
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
 

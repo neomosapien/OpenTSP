@@ -189,8 +189,8 @@ if __name__ == "__main__":
         rows = [row for group in pool.map(check, cases) for row in group]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
     assert {r["id"] for r in rows} == {
-        f"{c[0]}/{p}/{m}" for c in cases for p in ("ref", "mini") for m in ("mandatory", "selected")
+        f"{c[0]}/{p}/{m}" for c in cases for p in d.PROFILES for m in ("mandatory", "selected")
     }
-    assert len(rows) == 208
+    assert len(rows) == 52 * d.VARIANTS_PER_CASE
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

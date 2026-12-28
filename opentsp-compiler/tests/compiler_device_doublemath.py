@@ -76,5 +76,5 @@ if __name__ == "__main__":
                                      for m in ("mandatory", "selected"))))
     args.report.write_text(json.dumps(rows)+"\n")
     failures = [r for r in rows if "failure" in r]
-    assert len(rows) == 8 and not failures, (len(failures), failures[0]["id"], failures[0]["failure"])
-    assert sum(len(r["tests"]) for r in rows) == 80 and all(t["cycles"] > 0 for r in rows for t in r["tests"])
+    assert len(rows) == 2 * d.VARIANTS_PER_CASE and not failures, (len(failures), failures[0]["id"], failures[0]["failure"])
+    assert sum(len(r["tests"]) for r in rows) == 20 * d.VARIANTS_PER_CASE and all(t["cycles"] > 0 for r in rows for t in r["tests"])

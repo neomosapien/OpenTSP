@@ -59,8 +59,8 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=12) as pool:
         rows = [r for group in pool.map(check, cases) for r in group]
     args.report.write_text(json.dumps(rows) + "\n")
-    assert len(rows) == 76 and sum(len(r["layout"]) == 4 for r in rows) == 72
-    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in ("ref", "mini")
+    assert len(rows) == 19 * d.VARIANTS_PER_CASE and sum(len(r["layout"]) == 4 for r in rows) == 18 * d.VARIANTS_PER_CASE
+    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in d.PROFILES
                                        for m in ("mandatory", "selected")}
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

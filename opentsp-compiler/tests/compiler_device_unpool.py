@@ -139,7 +139,7 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=6) as pool:
         rows = [r for group in pool.map(check, population) for r in group]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len(rows) == 4 * len(population) and len({r["id"] for r in rows}) == len(rows)
+    assert len(rows) == d.VARIANTS_PER_CASE * len(population) and len({r["id"] for r in rows}) == len(rows)
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
     assert all(c["cycles"] > 0 and c["expected"] == c["observed"] and c["required"] == (c["status"] or 0)

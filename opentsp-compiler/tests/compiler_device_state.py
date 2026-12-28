@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from compiler_device_execution import PROFILES, compile_program, digest, iss
+from compiler_device_execution import PROFILES, VARIANTS_PER_CASE, compile_program, digest, iss
 from compiler_state_check import Aliased, Counter, InputCounter
 
 
@@ -121,5 +121,5 @@ def options():
 
 if __name__ == "__main__":
     successful = compare(options(), histories())
-    assert len({row["id"] for row in successful}) == len(successful) == 20
-    assert sum(len(row["observed"]) for row in successful) == 60
+    assert len({row["id"] for row in successful}) == len(successful) == 5 * VARIANTS_PER_CASE
+    assert sum(len(row["observed"]) for row in successful) == 15 * VARIANTS_PER_CASE

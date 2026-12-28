@@ -211,7 +211,7 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=6) as pool:
         rows = [row for result in pool.map(check, list(population())) for row in result]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len({r["id"] for r in rows}) == len(rows) == 24, len(rows)
+    assert len({r["id"] for r in rows}) == len(rows) == 6 * d.VARIANTS_PER_CASE, len(rows)
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
     assert all(c["cycles"] > 0 for r in rows for c in r["calls"])

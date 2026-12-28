@@ -89,7 +89,7 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=4) as pool:
         rows = [row for group in pool.map(compare, prepared) for row in group]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len(rows) == len({row["id"] for row in rows}) == 76
+    assert len(rows) == len({row["id"] for row in rows}) == 19 * d.VARIANTS_PER_CASE
     failures = [row for row in rows if "failure" in row]
     assert not failures, (len(failures), failures[0]["id"], failures[0]["failure"])
     assert all(len(r["calls"]) >= 4 for r in rows)

@@ -167,7 +167,7 @@ class ComposedStringsTest(unittest.TestCase):
                         row["failure"] = str(exc)[:700]
                     rows.append(row)
                     self.assertNotIn("failure", row, f"{row['id']}: {row.get('failure')}")
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 4 * d.VARIANTS_PER_CASE)
 
 
 if __name__ == "__main__":

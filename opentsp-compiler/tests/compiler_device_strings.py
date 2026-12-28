@@ -284,6 +284,6 @@ if __name__ == "__main__":
         rows = [r for grp in pool.map(check, list(population())) for r in grp]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
     ids = {f"{item[0]}/{p}/{m}" for item in population() for p in d.PROFILES for m in ("mandatory", "selected")}
-    assert len(rows) == len(ids) == 32 and {r["id"] for r in rows} == ids
+    assert len(rows) == len(ids) == 8 * d.VARIANTS_PER_CASE and {r["id"] for r in rows} == ids
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

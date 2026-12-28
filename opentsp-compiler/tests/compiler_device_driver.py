@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 import json
 
-from compiler_device_execution import cases, invoke, PROFILES, digest
+from compiler_device_execution import cases, invoke, PROFILES, VARIANTS_PER_CASE, digest
 
 
 if __name__ == "__main__":
@@ -26,4 +26,4 @@ if __name__ == "__main__":
                 runs.append(dict(id=name, profile=profile, merge=merge, source=digest(source),
                                  expected=digest(required), observed=digest(native)))
     args.report.write_text(json.dumps(runs, indent=2) + "\n")
-    assert len(runs) == 24
+    assert len(runs) == 6 * VARIANTS_PER_CASE

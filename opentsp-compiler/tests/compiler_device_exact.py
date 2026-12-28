@@ -43,9 +43,10 @@ def run(cases, names, *, codes=None, varying=None):
     with ThreadPoolExecutor(max_workers=6) as pool:
         rows = [r for results in pool.map(task, population) for r in results]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len({r["id"] for r in rows}) == len(rows) == 4*len(names)
+    expected = {f"{name}/{p}/{m}" for name in names for p in d.PROFILES for m in ("mandatory", "selected")}
+    assert len(rows) == len(expected) and {r["id"] for r in rows} == expected
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
-    assert sum(len(r["calls"]) for r in rows) == 4*sum(len(tests) for _, _, tests in population)
+    assert sum(len(r["calls"]) for r in rows) == d.VARIANTS_PER_CASE * sum(len(tests) for _, _, tests in population)
     assert all(c["cycles"] > 0 and c["expected"] == c["observed"] and c["required"] == (c["status"] or 0)
                for r in rows for c in r["calls"])

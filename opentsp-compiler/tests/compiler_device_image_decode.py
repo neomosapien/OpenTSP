@@ -815,6 +815,6 @@ if __name__ == "__main__":
                 assert [u.get("observed") for u in r["runs"]] == ref_runs, (items[idx][0], r["id"])
         rows.extend(group)
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len(rows) == len(items) * 4 == 44
+    assert len(items) == 11 and len(rows) == len(items) * d.VARIANTS_PER_CASE
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

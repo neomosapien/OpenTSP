@@ -26,5 +26,5 @@ if __name__ == "__main__":
     verify = device.verify_images
     with patch.object(device, "verify_images", changed_binding):
         records = compare(options(), histories(), 1)
-    assert len({r["id"] for r in records}) == len(records) == 20
-    assert sum(len(r["observed"]) for r in records) == 60
+    assert len({r["id"] for r in records}) == len(records) == 5 * device.VARIANTS_PER_CASE
+    assert sum(len(r["observed"]) for r in records) == 15 * device.VARIANTS_PER_CASE

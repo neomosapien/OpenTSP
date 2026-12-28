@@ -82,8 +82,8 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=4) as pool:
         rows = [row for result in pool.map(check, population) for row in result]
     args.report.write_text(json.dumps(rows, indent=2) + "\n")
-    assert len({r["id"] for r in rows}) == len(rows) == 36
+    assert len({r["id"] for r in rows}) == len(rows) == 9 * d.VARIANTS_PER_CASE
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])
-    assert sum(len(r["calls"]) for r in rows) == 204
+    assert sum(len(r["calls"]) for r in rows) == 51 * d.VARIANTS_PER_CASE
     assert all(c["expected"] == c["observed"] and c["cycles"] > 0 for r in rows for c in r["calls"])

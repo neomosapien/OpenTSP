@@ -46,10 +46,14 @@ class BuildInputs(unittest.TestCase):
 
     def test_release_environment_selects_installed_importer(self):
         script = (ROOT / "tools/release.sh").read_text()
-        start = script.index('cat > "$work/env.sh"')
-        end = script.index('source "$work/env.sh"', start)
+        # Exercise the release writer itself, not the later test-env.sh
+        # override that deliberately selects the build-tree tools.
+        writer = '} > "$work/env.sh"'
+        end = script.index(writer) + len(writer)
+        start = script.rindex("\n{\n", 0, end) + 1
         release = self.root / "installed"
         env = {**os.environ, "work": str(self.root), "prefix": str(release),
+               "norm_ld_library_path": "", "OPENTSP_ROOT": str(self.root), "OTS_SPEC_DIR": str(self.root / "spec"),
                "TSPC_IMPORT": "/stale/compiler/tspc-import"}
         subprocess.run(["bash", "-e", "-c", script[start:end]], check=True, env=env)
         activate = self.root / "venv/bin/activate"

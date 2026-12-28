@@ -179,7 +179,7 @@ def check_layout_and_reschedule_recovery(args):
         res = d.execute("mini", elf, manifest, feeds, ref)
         out.append({"id": f"wide_banks/mini/{mode}", "cycles": res["cycles"], **info})
 
-    # Rescheduling recovery (fetch_density + reuse): paging_case across both profiles & modes.
+    # Rescheduling recovery (fetch_density + reuse): paging_case across profiles and modes.
     _, p_graph, shapes = paging_case()
     p_raw = p_graph.SerializeToString(deterministic=True)
     for profile in d.PROFILES:
@@ -188,9 +188,10 @@ def check_layout_and_reschedule_recovery(args):
             x = np.arange(30, dtype=np.float32).reshape(2, 3, 5)
             ref = {"y": ReferenceEvaluator(p_graph).run(None, {"x": x})[0]}
             res = d.execute(profile, elf, manifest, {"x": x}, ref, 0, {"success": 0, "invalid_shape": 2})
-            assert manifest["text_blocks"] > 0
-            out.append({"id": f"reschedule/{profile}/{mode}", "cycles": res["cycles"],
-                        "text_blocks": manifest["text_blocks"]})
+            # Smaller SRAMs split this computation across multiple images.
+            pages = sum(image["text_blocks"] for image in manifest.get("images", [manifest]))
+            assert pages > 0 and pages == info["dispatch"]["verified_blocks"]
+            out.append({"id": f"reschedule/{profile}/{mode}", "cycles": res["cycles"], "text_blocks": pages})
     return out
 
 
