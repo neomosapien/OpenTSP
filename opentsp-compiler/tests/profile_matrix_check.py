@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""29-profile OpenTSP compatibility matrix check (--smoke and --full).
+"""30-profile OpenTSP compatibility matrix check (--smoke and --full).
 
 Enumerates all JSON profiles in `compiler/machines/`, verifies that every profile meeting the
-compiler floor (`planes_per_hemisphere >= 2 and slices_per_hemisphere >= 16`) compiles and executes FP16 & FP8
+compiler floor (at least two planes per hemisphere and a supported slice layout) compiles and executes FP16 & FP8
 bit-exactly on OpenTSP's ISS vs the L1 interpreter, and verifies all below-floor profiles reject cleanly.
 """
 import argparse
@@ -15,10 +15,10 @@ import time
 
 def _argument_parser(bootstrap=False):
     """Create the CLI grammar shared by bootstrap and normal execution."""
-    ap = argparse.ArgumentParser(description='29-profile OpenTSP compatibility matrix check')
+    ap = argparse.ArgumentParser(description='30-profile OpenTSP compatibility matrix check')
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument('--smoke', action='store_true', help='check representative smoke profiles + 6 rejected (default)')
-    mode.add_argument('--full', action='store_true', help='check all 23 supported + 6 rejected profiles')
+    mode.add_argument('--full', action='store_true', help='check all 24 supported + 6 rejected profiles')
     ap.add_argument('--tspc-opt', default=None if bootstrap else os.environ.get('TSPC_OPT', os.path.join(TSPC_ROOT, 'compiler/build/bin/tspc-opt')))
     ap.add_argument('--tspc-sched', default=None if bootstrap else os.environ.get('TSPC_SCHED', os.path.join(TSPC_ROOT, 'compiler/build/bin/tspc-sched')))
     ap.add_argument('--asm', default=None if bootstrap else os.environ.get('OTS_ASM', 'ots-asm'))
@@ -43,7 +43,7 @@ from tspc import machine, runtime, staged, step_args, tile_interp  # noqa: E402
 from opentsp_models.spec import ModelSpec  # noqa: E402
 
 
-SMOKE_PROFILES = ("ref", "mini", "test/fp8_rate2", "test/sl32")
+SMOKE_PROFILES = ("ref", "mini", "tang138k", "test/fp8_rate2", "test/sl32")
 
 
 def _discover_profiles():
@@ -65,7 +65,7 @@ def _discover_profiles():
             "fp8_rate": int(mxm.get("fp8_rate", 1)),
             "mxm_rows": int(mxm["rows"]),
         }
-        if pph >= 2 and sph >= 16:
+        if pph >= 2 and machine.supports_placement(sph):
             supported.append(item)
         else:
             rejected.append(item)
@@ -125,7 +125,7 @@ def _test_supported_profile(info, a, work):
     prof = info["profile"]
     VL = info["vlanes"]
     # Keep dimensions tailored cleanly to each profile's SRAM & VL class:
-    # - VL=16 (256 words/slice, mini family): micro-size 1L dense (heads=2, kv_heads=1, D=16, hidden=32, ffn=64)
+    # - VL=16 or 32 (256 words/slice): micro-size 1L dense (heads=2, kv_heads=1, D=16, hidden=32, ffn=64)
     # - VL>=128 (8192+ words/slice): D=64, hidden=256 (or 512 on test/sl32 where mxm.rows=320 < VL=512)
     if VL < 64:
         D, hidden, heads, kv_heads, ffn, slots = 16, 32, 2, 1, 64, 16
@@ -272,7 +272,7 @@ def main():
     t0 = time.time()
     os.makedirs(a.work, exist_ok=True)
     supported_all, rejected_all = _discover_profiles()
-    assert len(supported_all) == 23 and len(rejected_all) == 6, (len(supported_all), len(rejected_all))
+    assert len(supported_all) == 24 and len(rejected_all) == 6, (len(supported_all), len(rejected_all))
 
     targets = supported_all if a.full else [p for p in supported_all if p["profile"] in SMOKE_PROFILES]
     assert targets and (a.full or {p["profile"] for p in targets} == set(SMOKE_PROFILES)), "empty or incomplete profile selection"

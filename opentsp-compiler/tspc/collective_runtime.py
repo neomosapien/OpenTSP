@@ -87,7 +87,7 @@ class CollectiveSpec:
             config = machine.load(self.profile)
         except (OSError, ValueError) as error:
             raise ValueError(f'cannot load collective profile {self.profile}') from error
-        if config.planes_per_hemisphere < 2 or config.slices_per_hemisphere < 16:
+        if config.planes_per_hemisphere < 2 or not machine.supports_placement(config.slices_per_hemisphere):
             raise ValueError('collective profile is below the supported compiler floor')
         object.__setattr__(self, 'chips', chips)
         object.__setattr__(self, 'counts', counts)

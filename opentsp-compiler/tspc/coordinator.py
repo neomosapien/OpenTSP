@@ -192,6 +192,8 @@ def _compile_native_group(mlir, profile, tools, native_opts):
             ]
         )
         manifest = json.loads(man_path.read_text())
+        if manifest.get("format") == "indexed-dma-v1":
+            return [ots_out.read_bytes()], manifest, ir_sha256
         if "chip" in manifest:
             texts = [Path(c.pop("ots")).read_text() for c in manifest["chip"]]
             manifest.pop("timing", None)

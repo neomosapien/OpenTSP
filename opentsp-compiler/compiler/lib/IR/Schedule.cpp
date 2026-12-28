@@ -1,5 +1,6 @@
 #include "tspc/IR/Pipeline.h"
 #include "tspc/IR/Schedule.h"
+#include "tspc/IR/WindowSchedule.h"
 #include "tspc/IR/Feasibility.h"
 #include "tspc/IR/Graph.h"
 #include "tspc/Part/PartOps.h"
@@ -1430,6 +1431,12 @@ bool usesLayout(DictionaryAttr record, int64_t layout) {
 // Branches known before launch may need different layouts. Such a program gets one complete schedule per
 // layout, and a table from branch to schedule. `tspc-sched --branch` emits the one that was revealed.
 FailureOr<DictionaryAttr> schedule(ModuleOp module, int64_t revision, const ScheduleOptions &opts) {
+  if (hasWindows(module)) {
+    if (opts.imageLimit || opts.sramWords || opts.searchBudget || opts.mandatoryOnly ||
+        !opts.topologyPath.empty() || !opts.causalSpecPath.empty() || gFetchFloor > 0)
+      return module.emitError("resident schedule constraints cannot apply to external I/O");
+    return scheduleWindows(module, revision);
+  }
   if (opts.causalSpecPath.empty())
     return scheduleWithin(module, revision, opts, /*allowNarrow=*/true, /*allowWide=*/true);
   if (auto layout = module->getAttrOfType<DictionaryAttr>("tsp.layout");
@@ -3774,6 +3781,8 @@ LogicalResult verifySchedule(ModuleOp module, const Program &program) {
   auto actual = module->getAttrOfType<DictionaryAttr>("tsp.schedule");
   if (!actual)
     return module.emitError("IR-4 requires a schedule");
+  if (hasWindows(module))
+    return verifyWindows(module, actual, program.revision);
   int64_t floor = 0;
   if (Attribute field = actual.get("min_fetch_density")) {
     auto value = dyn_cast<IntegerAttr>(field);

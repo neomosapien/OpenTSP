@@ -95,8 +95,8 @@ def reconcile(w, tag):
         "unexpected profile inventory",
     )
     require(
-        matrix["passed"] and matrix["supported_tested"] == matrix["total_supported_discovered"] == 23,
-        "failed check matrix['passed'] and matrix['supported_tested'] == matrix['total_supported_discovered'] == 23",
+        matrix["passed"] and matrix["supported_tested"] == matrix["total_supported_discovered"] == 24,
+        "failed check matrix['passed'] and matrix['supported_tested'] == matrix['total_supported_discovered'] == 24",
     )
     require(
         matrix["rejected_tested"] == matrix["total_rejected_discovered"] == 6,

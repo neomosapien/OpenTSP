@@ -674,7 +674,7 @@ def solve_dp(model_layers: WorkloadProvider, cost_cache, profile="ref", objectiv
     t_start = time.time()
     excluded_stages = frozenset(excluded_stages)
     mcfg = machine.load(profile)
-    if mcfg.planes_per_hemisphere < 2 or mcfg.raw["slices_per_hemisphere"] < 16:
+    if mcfg.planes_per_hemisphere < 2 or not machine.supports_placement(mcfg.slices_per_hemisphere):
         raise ValueError(f"profile {profile} is below supported compiler floor")
     if int(tp_max) == 0:
         tp_max = min(32, max_chips)

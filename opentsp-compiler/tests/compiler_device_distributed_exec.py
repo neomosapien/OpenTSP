@@ -1,4 +1,4 @@
-"""Distributed linking, multi-node paths, 24-binding, 29-profile, cross-rack C2C, and 289-chip synth36L_fp8 checks."""
+"""Distributed linking, multi-node paths, 24-binding, 30-profile, cross-rack C2C, and 289-chip synth36L_fp8 checks."""
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -470,7 +470,7 @@ def _assert_profile_floor_rejected(args, target_arg, expected_prof, expected_rea
     )
 
 
-def check_29_profile_matrix(args):
+def check_profile_matrix(args):
     supported, rejected = [], []
     discovered = {}
     for fn in sorted(os.listdir(machine.MACHINES)):
@@ -479,11 +479,11 @@ def check_29_profile_matrix(args):
         prof = ("test/" + fn[5:-5]) if fn.startswith("test_") else fn[:-5]
         m = machine.load(prof)
         discovered[prof] = m
-        if m.planes_per_hemisphere >= 2 and m.slices_per_hemisphere >= 16:
+        if m.planes_per_hemisphere >= 2 and machine.supports_placement(m.slices_per_hemisphere):
             supported.append((prof, m))
         else:
             rejected.append((prof, m))
-    assert len(supported) == 23 and len(rejected) == 6, (len(supported), len(rejected))
+    assert len(supported) == 24 and len(rejected) == 6, (len(supported), len(rejected))
 
     # 1. Parity against external saved profile_matrix_full.json (names + 5 geometry/rate fields).
     baseline_path = getattr(args, "profile_matrix_baseline", None)
@@ -509,7 +509,7 @@ def check_29_profile_matrix(args):
         for field, val in actual_fields.items():
             assert entry[field] == val, (entry["profile"], field, entry[field], val)
 
-    # 2. Positive diamond across all 23 supported (selected) + representative mandatory profiles, per-case deterministic RNG.
+    # 2. Positive diamond across all 24 supported (selected) + representative mandatory profiles, per-case deterministic RNG.
     def run_pos(item):
         idx, prof, m, mode = item
         lanes = int(m.vlanes)
@@ -544,7 +544,7 @@ def check_29_profile_matrix(args):
 
     f16_fp8_rows = []
     with tempfile.TemporaryDirectory(dir=iss.fast_temp_root()) as pm_work:
-        for prof in ("mini", "ref", "test/fp8_rate2"):
+        for prof in ("mini", "ref", "tang138k", "test/fp8_rate2"):
             m = discovered[prof]
             info = {
                 "profile": prof,
@@ -597,7 +597,7 @@ def check_29_profile_matrix(args):
             heldout_invalid.append({"profile": iname, "expected_reason": reason})
 
     return {
-        "supported_passed": 23,
+        "supported_passed": len(supported),
         "mandatory_checked": 4,
         "f16_fp8_profiles": [r["profile"] for r in f16_fp8_rows],
         "rejected_passed": len(rej_rows),
@@ -1090,7 +1090,7 @@ if __name__ == "__main__":
     args = p.parse_args()
     report = {
         "diamond_24_and_groups": check_24_diamond_bindings_and_repeated_groups(args),
-        "profile_matrix_29": check_29_profile_matrix(args),
+        "profile_matrix_30": check_profile_matrix(args),
         "multinode_and_relays": check_multinode_contention_and_relays(args),
         "multirack_289_synth36L_fp8": check_289_chip_relocated(args),
         "cross_rack_296_c2c": check_296_cross_rack_c2c(args),

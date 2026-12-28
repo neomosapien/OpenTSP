@@ -8,6 +8,8 @@ one with --machine; tspc/machine.py loads the same file.
 usage (OpenTSP Python packages on PYTHONPATH): gen_machine.py OUTDIR [PROFILE ...]   (default: every profile)
 """
 import glob
+from hashlib import sha256
+from pathlib import Path
 import json
 import os
 import sys
@@ -84,6 +86,15 @@ def describe(name):
                     v = None
                 g.append(-1 if v is None else int(v))
         queues.append([q, qn] + g)
+    # The sequencer belongs to the board package, outside ISA 0.1.
+    if p.name == "tang138k":
+        m["external_io"] = "indexed-dma-v1"
+        m["profile_sha256"] = sha256(Path(p.path).read_bytes()).hexdigest()
+        # Xlb3 calibration from tools/calibrate_indexed.py. Free quads,
+        # first IWS, ACC delay, fetch phase and one slice per IWS stream.
+        m["stream_placement"] = dict(ingress="EWEE", assignment=[
+            8, 48, 66, 31, 25, 55, 52, 0, 53, 45, 44, 46, 1, 3, 54, 6, 5, 4, 47, 2, 7,
+        ])
     m["queues"] = queues          # id, name, E read, E write, W read, W write (-1: no station; an absent slice: all -1)
     return m
 

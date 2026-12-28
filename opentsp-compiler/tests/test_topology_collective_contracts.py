@@ -125,7 +125,7 @@ class TopologyCollectiveContractsTest(unittest.TestCase):
         for mp in sorted(mdir.glob("*.json")):
             pname = mp.stem
             mc = machine.load(pname)
-            if mc.planes_per_hemisphere < 2 or mc.slices_per_hemisphere < 16:
+            if mc.planes_per_hemisphere < 2 or not machine.supports_placement(mc.slices_per_hemisphere):
                 with self.assertRaises(ValueError):
                     collective_runtime.CollectiveSpec("all_reduce", (3, 1), 2, "f32", profile=pname)
                 rej_profiles += 1
@@ -137,7 +137,7 @@ class TopologyCollectiveContractsTest(unittest.TestCase):
                 self.assertIn("chips [3, 1]", ir)
                 self.assertIn("counts [0, 2]", ir)
                 ok_profiles += 1
-        self.assertEqual((ok_profiles, rej_profiles), (23, 6))
+        self.assertEqual((ok_profiles, rej_profiles), (24, 6))
 
         # Multi-hop cross-rack verification on dragonfly_topology(272): route 0 -> 15 -> 271.
         t272 = topology.dragonfly_topology(272, links=16)

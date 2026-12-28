@@ -30,7 +30,8 @@ SmallVector<int, 16> tspc::sched::weightGroup(int i, bool allSlices) {
   // Workers share one fixed machine. Derive groups by value so concurrent
   // first use cannot mutate a shared table or invalidate another chip's view.
   const int present = machine().slicesPerHemisphere;
-  const int width = allSlices ? present : 16 * (present / 16);
+  // Compact arrays also span the seam for a single-bank install.
+  const int width = (allSlices || present < 16) ? present : 16 * (present / 16);
   const int count = 2 * width / 16;
   if (count == 0 || i < 0)
     llvm::report_fatal_error("tspc-sched: invalid MXM install group");
@@ -1787,10 +1788,42 @@ std::vector<HS> Scheduler::replicas(const HS &val, int n, ArrayRef<int> avoid) {
   };
   std::vector<HS> free = freeOf();
   while ((int)free.size() < n) {
-    const Home &h = val.h;
+    // An install can span the seam. If all the opposite pairs are
+    // already used, start at a copy on that side and come back. The
+    // intermediate may share a slice (but never a word) with a live row.
+    HS source = val;
+    auto roomOn = [&](Row side) {
+      for (int q = 0; q < geometry().Quads; ++q) {
+        auto sl = quadSlices(side, q);
+        for (int k = 0; k + val.h.width() <= 4; k += val.h.width()) {
+          auto part = ArrayRef<int>(sl).slice(k, val.h.width());
+          if (!overlaps(part, avoid) &&
+              llvm::none_of(lst, [&](const HS &h) { return overlaps(part, h.h.slices); }))
+            return true;
+        }
+      }
+      return false;
+    };
+    Row origin = hemi(val.h.slices[0]);
+    if (geometry().PresentPerHemi < 16 && !roomOn(origin == W ? E : W)) {
+      if (!roomOn(origin)) {
+        error = "no independent MXM replica pair";
+        return {};
+      }
+      auto copy = llvm::find_if(lst, [&](const HS &h) { return hemi(h.h.slices[0]) != origin; });
+      if (copy == lst.end()) {
+        source = move(val);
+        if (source.h.slices.empty() || alloc.overflow || !error.empty())
+          return {};
+        lst.push_back(source);
+      } else {
+        source = *copy;
+      }
+    }
+    const Home &h = source.h;
     Row row = hemi(h.slices[0]) == W ? E : W;
     int g = gap(h.slices[0], row);
-    long d = std::max(long(val.safe), res.notBefore);
+    long d = std::max(long(source.safe), res.notBefore);
     std::optional<std::vector<HS>> made;
     while (!made) {
       {
@@ -1799,7 +1832,8 @@ std::vector<HS> Scheduler::replicas(const HS &val, int n, ArrayRef<int> avoid) {
         for (const auto &c : lst)
           used.append(c.h.slices.begin(), c.h.slices.end());
         std::vector<SmallVector<int, 2>> targets;
-        for (int q = 0; q < (allowAllQuads || weightBanks > 1 || imageBanks ? geometry().Quads : geometry().MapQuad); ++q)
+        for (int q = 0; q < (allowAllQuads || weightBanks > 1 || imageBanks || geometry().PresentPerHemi < 16
+                              ? geometry().Quads : geometry().MapQuad); ++q)
           for (int k = 0; k + h.width() <= 4; k += h.width()) {
             auto qs = quadSlices(row, q);
             SmallVector<int, 2> t(qs.begin() + k, qs.begin() + k + h.width());
@@ -1811,11 +1845,15 @@ std::vector<HS> Scheduler::replicas(const HS &val, int n, ArrayRef<int> avoid) {
                                 [&](const auto &t) { return valueRoom(t, d + geometry().TMem); });
         }
         targets.resize(std::min<size_t>(targets.size(), std::max<int>(1, n - (int)free.size())));
-        assert(!targets.empty());
+        if (targets.empty()) {
+          tx.rollback();
+          error = "no legal MXM replica slice";
+          return {};
+        }
         int Gmax = 0;
         for (const auto &t : targets)
           Gmax = std::max(Gmax, gap(t[0], row));
-        if (auto s0 = readOnto(h, row, Gmax, d + geometry().TMem + (Gmax - g), {}, val.safe)) {
+        if (auto s0 = readOnto(h, row, Gmax, d + geometry().TMem + (Gmax - g), {}, source.safe)) {
           bool ok = true;
           std::vector<HS> nw;
           for (const auto &t : targets) {
@@ -1868,7 +1906,10 @@ HS Scheduler::matvecDyn(ArrayRef<HS> rows, const HS &x, bool maskTail) {
       SmallVector<Home, 8> grp;
       SmallVector<int, 16> avoid;
       for (int r = rowsPerLw * j; r < std::min<int>(rows.size(), rowsPerLw * j + rowsPerLw); ++r) {
-        HS hs = replicas(rows[r], 1, avoid)[0];
+        auto replica = replicas(rows[r], 1, avoid);
+        if (replica.empty())
+          return {};
+        HS hs = replica.front();
         avoid.append(hs.h.slices.begin(), hs.h.slices.end());
         nb = std::max(nb, hs.safe);
         grp.push_back(hs.h);
@@ -1876,7 +1917,11 @@ HS Scheduler::matvecDyn(ArrayRef<HS> rows, const HS &x, bool maskTail) {
       // rows beyond the matrix are zero (L1: lanes past the rows are +0): replicas of a zero vector
       HS zero = constHome(std::vector<float>(geometry().VL, 0.0f), type);
       while (grp.size() < rowsPerLw) {
-        HS hs = replicas(zero, 1, avoid)[0];
+        auto replica = replicas(zero, 1, avoid);
+        if (replica.empty())
+          return {};
+        HS hs = replica.front();
+        nb = std::max(nb, hs.safe);
         avoid.append(hs.h.slices.begin(), hs.h.slices.end());
         grp.push_back(hs.h);
       }

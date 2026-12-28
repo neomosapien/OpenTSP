@@ -69,31 +69,36 @@ def search(deps, slots, masks, replay=True, *, max_states=100000):
 
 
 def instruction(v, op, a, b, z, machine):
-    # West SRAM reads travel east to the VXM. Its operands are consumed
-    # at dispatch + skew. Results issue west at dispatch + latency.
     latency, skew = machine.timing[f"{op}.f32"]
     read = machine.timing["read"][0]
     gap = machine.layout["vxm_gap"]
-    east = gap - machine.layout["mem_up_gap_base"]
-    west = machine.layout["mem_down_gap_base"] - gap
-    # A home is (west quad, address). Distinct live operands in this
-    # encoding occupy different quads. A repeated operand shares a read.
-    events = []
-    for home, stream in [(a, 0)] + ([] if a == b else [(b, 4)]):
-        q, addr = home
-        events.append(
-            (
-                v + skew - read - east - q,
-                [f"MEM[{4*q+k}]: read {addr:#x}, E:{stream+k}, 0x0" for k in range(4)],
-            )
-        )
-    events.append((v, [f"VXM[0]: {op}.f32 W:0, E:0, E:{0 if a==b else 4}"]))
-    q, addr = z
-    events.append(
-        (v + latency + west + q, [f"MEM[{4*q+k}]: write {addr:#x}, W:{k}, 0x0" for k in range(4)])
-    )
+    # Public ports stay on the west. Map private temporaries exceeding
+    # that hemisphere to the east and derive travel times from the
+    # selected row's station gaps in the machine description.
+    def quad(index):
+        side, slot = divmod(index, machine.slices_per_hemisphere // 4)
+        return side, 44 * side + 4 * slot
+
+    events, operands = [], []
+    for home, stream in [(a, 0), (b, 0 if a == b else 4)]:
+        index, addr = home
+        side, base = quad(index)
+        row = "EW"[side]
+        ref = f"{row}:{stream}"
+        if ref not in operands:
+            when = v + skew - read - gap + machine.queues[base][3 + 2 * side]
+            events.append((when, [f"MEM[{base+k}]: read {addr:#x}, {row}:{stream+k}, 0x0" for k in range(4)]))
+        operands.append(ref)
+    side, base = quad(z[0])
+    row = "WE"[side]
+    events.append((v, [f"VXM[0]: {op}.f32 {row}:0, {operands[0]}, {operands[1]}"]))
+    when = v + latency + machine.queues[base][4 - 2 * side] - gap
+    events.append((when, [f"MEM[{base+k}]: write {z[1]:#x}, {row}:{k}, 0x0" for k in range(4)]))
+    bundles = {}
+    for t, lines in events:
+        bundles.setdefault(t, []).extend(lines)
     return "".join(
-        f"bundle @cycle={t} {{\n  " + "\n  ".join(lines) + "\n}\n" for t, lines in sorted(events)
+        f"bundle @cycle={t} {{\n  " + "\n  ".join(lines) + "\n}\n" for t, lines in sorted(bundles.items())
     )
 
 
@@ -145,7 +150,8 @@ def emit(program, config, machine):
     inputs = len(program.inputs)
     if (
         config.ranks != 1
-        or (inputs + slots) * 4 > machine.slices_per_hemisphere
+        or inputs + 1 > machine.slices_per_hemisphere // 4
+        or inputs + slots > 2 * (machine.slices_per_hemisphere // 4)
         or machine.streams < 8
     ):
         decline("insufficient single-chip input or scratch quads")

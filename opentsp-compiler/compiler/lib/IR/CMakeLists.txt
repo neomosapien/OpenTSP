@@ -1,3 +1,6 @@
+# Keep local rejection handling confined to the physical builder. No
+# exceptions cross the MLIR API or unwind an LLVM frame.
+set_source_files_properties(Windows.cpp WindowSchedule.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
 add_mlir_dialect_library(TspcProgram
   Program.cpp
   Graph.cpp
@@ -16,6 +19,8 @@ add_mlir_dialect_library(TspcProgram
   DialectShapes.cpp
   Distribution.cpp
   Physical.cpp
+  Windows.cpp
+  WindowSchedule.cpp
   DeviceMap.cpp
   DeviceBlock.cpp
   DeviceCollective.cpp

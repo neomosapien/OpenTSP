@@ -28,7 +28,7 @@ def load_fixture(name):
 class NumericalGateControls(unittest.TestCase):
     def test_profile_failure_replaces_stale_success_with_partial_evidence(self):
         import profile_matrix_check as matrix
-        supported = [{'profile': f'p{i}'} for i in range(23)]
+        supported = [{'profile': f'p{i}'} for i in range(24)]
         rejected = [{'profile': f'r{i}'} for i in range(6)]
         def check(info, *_):
             if info['profile'] == 'p1':

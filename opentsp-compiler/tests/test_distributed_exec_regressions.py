@@ -56,7 +56,7 @@ ARGS, UNITTEST_ARGV = _parse_args()
 
 class DistributedExecRegressionTests(unittest.TestCase):
     def test_01_target_specific_floor_diagnostics_and_heldout_profiles(self):
-        """29-profile parity, exact profile+field floor diagnostics, F16/FP8 dense, and 2+2 held-out custom targets."""
+        """30-profile parity, exact profile+field floor diagnostics, F16/FP8 dense, and 2+2 held-out custom targets."""
         supported, rejected = [], []
         discovered = {}
         for fn in sorted(os.listdir(machine.MACHINES)):
@@ -65,11 +65,11 @@ class DistributedExecRegressionTests(unittest.TestCase):
             prof = ("test/" + fn[5:-5]) if fn.startswith("test_") else fn[:-5]
             m = machine.load(prof)
             discovered[prof] = m
-            if m.planes_per_hemisphere >= 2 and m.slices_per_hemisphere >= 16:
+            if m.planes_per_hemisphere >= 2 and machine.supports_placement(m.slices_per_hemisphere):
                 supported.append((prof, m))
             else:
                 rejected.append((prof, m))
-        self.assertEqual(len(supported), 23)
+        self.assertEqual(len(supported), 24)
         self.assertEqual(len(rejected), 6)
 
         baseline_raw = os.environ.get("OPENTSP_PROFILE_MATRIX_BASELINE", "").strip()

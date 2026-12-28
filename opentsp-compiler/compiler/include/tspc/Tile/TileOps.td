@@ -18,6 +18,17 @@ def Tile_MxmResult : VectorOfRankAndType<[1], [F32, I32]>;
 def Tile_DynamicRow : VectorOfRankAndType<[1], [F16, I8]>;
 def Tile_Vec32 : VectorOfRankAndType<[1], [F32]>;
 
+// A run of VL-wide vector tiles. Storage, iteration counts and contraction
+// windows are selected by the tile pass. Queue assignment remains in IR-4.
+// State writes have an explicit old value and return the updated value.
+def Tile_Batch : VectorOfRankAndType<[2], [F32, F16, I1, I32, I64]>;
+def Tile_WindowOp : Tile_Op<"window"> {
+  let summary = "A bounded batch of vector, matrix, or external memory operations";
+  let arguments = (ins Variadic<Tile_Batch>:$sources, StrAttr:$opcode,
+                       DenseI64ArrayAttr:$extent, I64Attr:$origin);
+  let results = (outs Tile_Batch:$result);
+}
+
 // Pairs of (persistent argument, next vector). All reads observe the
 // pre-commit values. This is the only publication point of an invocation.
 def Tile_CommitOp : Tile_Op<"commit", [MemoryEffects<[MemRead, MemWrite]>]> {

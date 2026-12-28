@@ -57,6 +57,7 @@ struct PlaceOptions {
   bool reuse = true;               // value words reused after their last read (Scheduler::reuse)
   bool chain = true;               // VXM ALU chaining (Scheduler::chain)
   int searchWindow = -1;           // inter-op scheduling fence lookback (< 0: adaptive; 0: unlimited cursor-indexed)
+  bool sinkStateWrites = false;  // retry after text exhaustion with shorter mutable resident intervals
   bool allowPreCutReorder = false; // system mode: min-live-width pre-cut reorder when beneficial
   std::function<void()> onReordered; // called once when that reorder changes the program, before placement
   std::string placeMode = "balanced"; // balanced: cost-weighted bottleneck split; legacy: unweighted op count

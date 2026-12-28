@@ -67,8 +67,13 @@ def _publish(record, directory, tools, *, native_ir_sha256=None):
             "ConflictingConstraints", "native", f"optimize needs the native pipeline, and this program uses {record['route']}"
         )
     record["provenance"] = prov
-    prov["build"] = build_seal(record)
-    dest, identity = _write(record, directory)
+    if record["route"] == "indexed-dma-v1":
+        from ._indexed_io import publish
+
+        dest, identity = publish(record, directory)
+    else:
+        prov["build"] = build_seal(record)
+        dest, identity = _write(record, directory)
     return CompiledDeployment(
         dest, identity, record["source"], digest(record["plan"]), record["cycles"], record["route"],
         pipeline=prov["pipeline"], departure=prov["departure"],
@@ -145,7 +150,7 @@ def _target(config):
     target = machine.load(config.profile)
     if target.profile != config.profile:
         raise CompilationError("ConflictingConstraints", "target", "use a registered profile name")
-    if target.planes_per_hemisphere < 2 or target.slices_per_hemisphere < 16:
+    if target.planes_per_hemisphere < 2 or not machine.supports_placement(target.slices_per_hemisphere):
         raise CompilationError(
             "UnsupportedSignature",
             "target",
@@ -1046,6 +1051,7 @@ def _compile_onnx_native(
     sequence_capacity=None,
     element_capacity=None,
     string_capacity=None,
+    stop_index=None,
 ):
     import onnx
 
@@ -1059,7 +1065,10 @@ def _compile_onnx_native(
         imp_cmd = [importer, "--format=onnx", "--expand-estimators", "--materialize-external", str(src_path)]
     else:
         model_proto = onnx.ModelProto()
-        model_proto.CopyFrom(source)
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            model_proto.ParseFromString(bytes(source))
+        else:
+            model_proto.CopyFrom(source)
         imp_cmd = None
 
     input_shapes, extents = _split_input_shapes(model_proto.graph, input_shapes)
@@ -1128,6 +1137,21 @@ def _compile_onnx_native(
             )
         )
 
+    def qualify_indexed(texts, manifest, ir_sha256, optimized):
+        from ._indexed_io import qualify
+
+        if cached_defaults or skipped_defaults:
+            raise CompilationError("UnsupportedSignature", "indexed-io", "overridable input defaults")
+        _check_state_ports(manifest["inputs"], manifest["outputs"], config)
+        return qualify(texts, manifest, ir_sha256, target, config, optimized, stop_index)
+
+    def successful_attempt(result, binding, ir_sha256):
+        fields = dict(binding=binding, plan=digest(result["plan"]), image_bytes=result["image_bytes"])
+        if result["route"] == "indexed-dma-v1":
+            return dict(fields, route=result["route"], schedule_span=result["cycles"],
+                        ir_sha256=ir_sha256, optimized=result["plan"]["optimized"])
+        return dict(fields, route="static", cycles=result["cycles"], transfers=len(result["receives"]))
+
     if program is not None:
         plan = partition(program, config)
         verify_plan(program, config, plan)
@@ -1166,30 +1190,35 @@ def _compile_onnx_native(
                 )
             try:
                 texts, manifest, ir_sha256 = compile_group(ir0, config.profile, tools, native_opts)
-                abi = manifest["vector_abi"]
-                inputs_sig = _native_abi.public_ports(abi, "inputs", include_weights=False)
-                outputs_sig = _native_abi.public_ports(abi, "outputs")
-                _check_state_ports(inputs_sig, outputs_sig, config)
-                cand_defs = _filter_input_defaults(cached_defaults, inputs_sig, skipped_defaults=skipped_defaults)
-                plan_doc = _build_candidate_plan_doc(candidate, config, cand_defs)
-                common_cand = dict(
-                    base_common,
-                    plan=plan_doc,
-                    inputs=inputs_sig,
-                    outputs=outputs_sig,
-                )
-                layout_ports = _build_layout_ports(abi, inputs_sig, outputs_sig)
-                result = qualify_native(
-                    dict(common_cand, **cand_defs),
-                    texts,
-                    manifest,
-                    ir_sha256,
-                    binding,
-                    config,
-                    target,
-                    tools[2],
-                    layout_ports=layout_ports,
-                )
+                if manifest.get("format") == "indexed-dma-v1":
+                    result = qualify_indexed(texts, manifest, ir_sha256, False)
+                else:
+                    if stop_index is not None:
+                        raise CompilationError("ConflictingConstraints", "config", "a stop index needs indexed device I/O")
+                    abi = manifest["vector_abi"]
+                    inputs_sig = _native_abi.public_ports(abi, "inputs", include_weights=False)
+                    outputs_sig = _native_abi.public_ports(abi, "outputs")
+                    _check_state_ports(inputs_sig, outputs_sig, config)
+                    cand_defs = _filter_input_defaults(cached_defaults, inputs_sig, skipped_defaults=skipped_defaults)
+                    plan_doc = _build_candidate_plan_doc(candidate, config, cand_defs)
+                    common_cand = dict(
+                        base_common,
+                        plan=plan_doc,
+                        inputs=inputs_sig,
+                        outputs=outputs_sig,
+                    )
+                    layout_ports = _build_layout_ports(abi, inputs_sig, outputs_sig)
+                    result = qualify_native(
+                        dict(common_cand, **cand_defs),
+                        texts,
+                        manifest,
+                        ir_sha256,
+                        binding,
+                        config,
+                        target,
+                        tools[2],
+                        layout_ports=layout_ports,
+                    )
             except CompilationError as exc:
                 if exc.verdict == "InvariantViolation":
                     raise
@@ -1197,16 +1226,7 @@ def _compile_onnx_native(
                 if "PlanningUnresolved: program memory:" in exc.reason:
                     break  # too large for all chips together, so no other placement can hold it
                 continue
-            attempts.append(
-                dict(
-                    route="static",
-                    binding=binding,
-                    plan=digest(result["plan"]),
-                    cycles=result["cycles"],
-                    image_bytes=result["image_bytes"],
-                    transfers=len(result["receives"]),
-                )
-            )
+            attempts.append(successful_attempt(result, binding, ir_sha256))
             if best is None or result["cycles"] < best["cycles"]:
                 best = result
                 best_ir_sha256 = ir_sha256
@@ -1236,61 +1256,57 @@ def _compile_onnx_native(
         for optimize in forms:
             try:
                 texts, manifest, ir_sha256 = compile_group(ir0, config.profile, tools, dict(native_opts, optimize=optimize))
-                abi = manifest["vector_abi"]
-                inputs_sig = _native_abi.public_ports(abi, "inputs", include_weights=False)
-                outputs_sig = _native_abi.public_ports(abi, "outputs")
-                _check_state_ports(inputs_sig, outputs_sig, config)
-                source_rev = manifest["source_sha256"]
-                plan_doc = dict(
-                    kind="native-ir0-ir4",
-                    source=source_rev,
-                    config=digest(config),
-                    ranks=config.ranks,
-                    stages=config.stages,
-                    owners=list(config.owners),
-                    optimized=optimize,
-                )
-                if config.image_limit is not None:
-                    plan_doc["image_limit"] = config.image_limit
-                if config.sram_words is not None:
-                    plan_doc["sram_words"] = config.sram_words
-                cand_defs = _filter_input_defaults(cached_defaults, inputs_sig, skipped_defaults=skipped_defaults)
-                if "defaults" in cand_defs:
-                    plan_doc["defaults_digest"] = _native_abi.defaults_value_digest(cand_defs["defaults"])
-                common_doc = dict(
-                    version=2,
-                    source=source_rev,
-                    semantics=ir_sha256,
-                    plan=plan_doc,
-                    config=config_dict(config),
-                    machine=target.sha256,
-                    profile=target.profile,
-                    envelope=dict(max_inflight=1, group="synchronous", issue="serial"),
-                    inputs=inputs_sig,
-                    outputs=outputs_sig,
-                )
-                layout_ports = _build_layout_ports(abi, inputs_sig, outputs_sig)
-                result = qualify_native(
-                    dict(common_doc, **cand_defs),
-                    texts,
-                    manifest,
-                    ir_sha256,
-                    binding,
-                    config,
-                    target,
-                    tools[2],
-                    layout_ports=layout_ports,
-                )
-                attempts.append(
-                    dict(
-                        route="static",
-                        binding=binding,
-                        plan=digest(result["plan"]),
-                        cycles=result["cycles"],
-                        image_bytes=result["image_bytes"],
-                        transfers=len(result["receives"]),
+                if manifest.get("format") == "indexed-dma-v1":
+                    result = qualify_indexed(texts, manifest, ir_sha256, optimize)
+                else:
+                    if stop_index is not None:
+                        raise CompilationError("ConflictingConstraints", "config", "a stop index needs indexed device I/O")
+                    abi = manifest["vector_abi"]
+                    inputs_sig = _native_abi.public_ports(abi, "inputs", include_weights=False)
+                    outputs_sig = _native_abi.public_ports(abi, "outputs")
+                    _check_state_ports(inputs_sig, outputs_sig, config)
+                    source_rev = manifest["source_sha256"]
+                    plan_doc = dict(
+                        kind="native-ir0-ir4",
+                        source=source_rev,
+                        config=digest(config),
+                        ranks=config.ranks,
+                        stages=config.stages,
+                        owners=list(config.owners),
+                        optimized=optimize,
                     )
-                )
+                    if config.image_limit is not None:
+                        plan_doc["image_limit"] = config.image_limit
+                    if config.sram_words is not None:
+                        plan_doc["sram_words"] = config.sram_words
+                    cand_defs = _filter_input_defaults(cached_defaults, inputs_sig, skipped_defaults=skipped_defaults)
+                    if "defaults" in cand_defs:
+                        plan_doc["defaults_digest"] = _native_abi.defaults_value_digest(cand_defs["defaults"])
+                    common_doc = dict(
+                        version=2,
+                        source=source_rev,
+                        semantics=ir_sha256,
+                        plan=plan_doc,
+                        config=config_dict(config),
+                        machine=target.sha256,
+                        profile=target.profile,
+                        envelope=dict(max_inflight=1, group="synchronous", issue="serial"),
+                        inputs=inputs_sig,
+                        outputs=outputs_sig,
+                    )
+                    layout_ports = _build_layout_ports(abi, inputs_sig, outputs_sig)
+                    result = qualify_native(
+                        dict(common_doc, **cand_defs),
+                        texts,
+                        manifest,
+                        ir_sha256,
+                        binding,
+                        config,
+                        target,
+                        tools[2],
+                        layout_ports=layout_ports,
+                    )
+                attempts.append(successful_attempt(result, binding, ir_sha256))
                 if best is None or result["cycles"] < best["cycles"]:
                     best = result
                     best_ir_sha256 = ir_sha256
@@ -1571,6 +1587,15 @@ def _compile_native_ir0(
 
     def build(optimize):
         texts, manifest, ir_sha256 = compile_group(ir0, config.profile, tools, dict(native_opts, optimize=optimize))
+        if manifest.get("format") == "indexed-dma-v1":
+            from ._indexed_io import qualify as qualify_indexed
+
+            if weights or input_alias_map or state_alias_map or initial_defaults or output_names:
+                raise CompilationError("UnsupportedSignature", "indexed-io", "requires self-contained physical ports")
+            result = qualify_indexed(texts, manifest, ir_sha256, target, config, optimize, None)
+            return result, dict(route=result["route"], binding=binding, plan=digest(result["plan"]),
+                                optimized=optimize, ir_sha256=ir_sha256, schedule_span=result["cycles"],
+                                image_bytes=result["image_bytes"]), ir_sha256
         abi = manifest["vector_abi"]
         src_ins = _native_abi.public_ports(abi, "inputs", include_weights=False)
         input_aliases = {}
@@ -2142,15 +2167,13 @@ def compile_onnx(
     sequence_capacity=None,
     element_capacity=None,
     string_capacity=None,
+    stop_index=None,
 ):
-    if config.profile == "tang138k" and config.route == "auto":
-        from .tang import compile_onnx as emit_board
-
-        return emit_board(source, work_dir=work_dir, config=config, tools=tools,
-                          input_shapes=input_shapes, sequence_capacity=sequence_capacity,
-                          element_capacity=element_capacity, string_capacity=string_capacity)
     if tools is None:
         tools = _tools(config)
+    if stop_index is not None and (config.policy != "device-resident" or config.route not in ("auto", "static")
+                                   or config.scratch_slots is not None):
+        raise CompilationError("ConflictingConstraints", "config", "a stop index needs indexed device I/O")
     _target(config)
     if config.route in ("compatibility", "kernel", "linked") or (
         config.policy == "host-transfer" and config.route == "auto"
@@ -2198,6 +2221,7 @@ def compile_onnx(
         tools=tools,
         sequence_capacity=sequence_capacity,
         element_capacity=element_capacity,
+        stop_index=stop_index,
         string_capacity=string_capacity,
     )
 

@@ -9,6 +9,8 @@
 #include "tspc/IR/Program.h"
 #include "tspc/Support/ToolHygiene.h"
 #include "tspc/IR/Schedule.h"
+#include "tspc/IR/WindowSchedule.h"
+#include "tspc/Tile/ScheduleCode.h"
 #include "tspc/Source/SourceOps.h"
 #include "stablehlo/dialect/StablehloOps.h"
 #include "tspc/Part/PartDialect.h"
@@ -19,7 +21,6 @@
 #include "tspc/Sched/Place.h"
 #include "tspc/Sched/Sched.h"
 #include "tspc/Sched/Images.h"
-#include "tspc/Sched/Tang.h"
 #include "tspc/Tile/TileDialect.h"
 #include "tspc/Tile/TileOps.h"
 
@@ -183,8 +184,6 @@ static json::Object vectorABI(mlir::DictionaryAttr layout) {
   return result;
 }
 
-static cl::opt<bool> tangStream("tang-stream", cl::desc("lower IR-1 for the two-superlane DMA target"));
-static cl::opt<bool> tangOptimize("tang-optimize", cl::desc("search ingress routing and matrix placement"));
 static cl::opt<std::string> input(cl::Positional, cl::desc("<L1 module>"), cl::init("-"));
 static cl::opt<std::string> output("o", cl::desc("output program (.ots)"));
 static cl::opt<std::string> manifestPath("manifest", cl::desc("output manifest (JSON)"));
@@ -254,6 +253,91 @@ static bool writeFile(StringRef path, StringRef text) {
     return false;
   }
   return true;
+}
+
+// The board linker is an encoder. It can consume only a verified IR-4;
+// the tile plan, register allocation, pages and issue dates are immutable.
+static bool emitIndexed(const tspc::ir::Program &program, mlir::ModuleOp module) {
+  using namespace mlir;
+  auto layout = module->getAttrOfType<DictionaryAttr>("tsp.layout");
+  auto sched = module->getAttrOfType<DictionaryAttr>("tsp.schedule");
+  json::Object result;
+  result["format"] = sched.getAs<StringAttr>("format").getValue().str();
+  result["profile"] = ts::machine().profile;
+  result["machine_sha256"] = ts::machine().sha256;
+  result["source_sha256"] = program.source.getValue().str();
+  result["level"] = static_cast<int64_t>(program.level);
+  result["revision"] = program.revision;
+  auto ints = [](DenseI64ArrayAttr a) {
+    json::Array arr;
+    for (auto v : a.asArrayRef())
+      arr.push_back(v);
+    return arr;
+  };
+  auto rows = [&](ArrayAttr a) {
+    json::Array arr;
+    for (auto row : a)
+      arr.push_back(ints(mlir::cast<DenseI64ArrayAttr>(row)));
+    return arr;
+  };
+  for (auto key : {"rank", "positions", "symbols", "result_range", "index_result", "state_begin", "state_end"})
+    result[key] = layout.getAs<IntegerAttr>(key).getInt();
+  result["approximate_f32_matmul"] = layout.getAs<BoolAttr>("approximate_f32_matmul").getValue();
+  result["state"] = rows(layout.getAs<ArrayAttr>("state"));
+  for (auto key : {"inputs", "outputs"}) {
+    json::Array ports;
+    for (auto a : layout.getAs<DictionaryAttr>("signature").getAs<ArrayAttr>(key)) {
+      auto info = mlir::cast<DictionaryAttr>(a);
+      json::Object port;
+      port["name"] = info.getAs<StringAttr>("name").getValue().str();
+      port["ordinal"] = info.getAs<IntegerAttr>("ordinal").getInt();
+      auto type = mlir::cast<RankedTensorType>(info.getAs<TypeAttr>("type").getValue());
+      json::Array dims;
+      for (auto d : type.getShape())
+        dims.push_back(d);
+      port["shape"] = std::move(dims);
+      std::string dtype;
+      raw_string_ostream os(dtype);
+      type.getElementType().print(os);
+      port["dtype"] = os.str();
+      ports.push_back(std::move(port));
+    }
+    result[key] = std::move(ports);
+  }
+  for (auto key : {"prefix", "pages", "peak_scratch"})
+    result[key] = sched.getAs<IntegerAttr>(key).getInt();
+  for (auto key : {"timing", "slices"})
+    result[key] = ints(sched.getAs<DenseI64ArrayAttr>(key));
+  result["ingress"] = sched.getAs<StringAttr>("ingress").getValue().str();
+  result["optimized"] = sched.getAs<BoolAttr>("optimized").getValue();
+  for (auto key : {"launches", "refills"}) {
+    json::Array arr;
+    for (auto a : sched.getAs<ArrayAttr>(key)) {
+      auto item = mlir::cast<DictionaryAttr>(a);
+      json::Object launch;
+      if (auto role = item.getAs<StringAttr>("role")) {
+        launch["role"] = role.getValue().str();
+        launch["iq"] = item.getAs<IntegerAttr>("iq").getInt();
+        for (auto dir : {"receive", "send"})
+          launch[dir] = rows(item.getAs<ArrayAttr>(dir));
+      } else {
+        launch["word"] = item.getAs<IntegerAttr>("word").getInt();
+      }
+      auto code = item.getAs<tspc::tile::CodeAttr>("dispatch");
+      launch["last"] = code.getLast();
+      json::Array events;
+      code.walk([&](int64_t t, int64_t q, StringRef text) { events.push_back(json::Array({q, t, text.str()})); });
+      launch["dispatch"] = std::move(events);
+      arr.push_back(std::move(launch));
+    }
+    result[key] = std::move(arr);
+  }
+  std::string data = layout.getAs<StringAttr>("data").getValue().str();
+  data.append(sched.getAs<StringAttr>("constants").getValue().str());
+  std::string jsonText;
+  raw_string_ostream js(jsonText);
+  js << json::Value(std::move(result)) << "\n";
+  return writeFile(output, data) && writeFile(manifestPath, js.str());
 }
 
 static void addCollectiveParticipation(const ts::System &chipSys, json::Object &manifest) {
@@ -1892,13 +1976,9 @@ int main(int argc, char **argv) {
            << ts::machine().planesPerHemisphere << ")\n";
     return 1;
   }
-  if ((tangOptimize && !tangStream) || (tangStream && (systemMode || costOnly || unpaged))) {
-    errs() << "tspc-sched: conflicting streaming target options\n";
-    return 1;
-  }
-  if (!tangStream && ts::machine().slicesPerHemisphere < 16) {
+  if (!ts::machine().supportsPlacement()) {
     errs() << "tspc-sched: profile " << ts::machine().profile
-           << " is below supported floor (requires slices_per_hemisphere >= 16, got "
+           << " is below supported floor (requires 12 compact slices or slices_per_hemisphere >= 16, got "
            << ts::machine().slicesPerHemisphere << ")\n";
     return 1;
   }
@@ -1957,8 +2037,6 @@ int main(int argc, char **argv) {
     errs() << "tspc-sched: lowered module and scheduler machine description digest mismatch\n";
     return 1;
   }
-  if (tangStream)
-    return ts::compileTang(*module, output, manifestPath, tangOptimize);
   std::optional<tspc::ir::Program> program;
   if ((*module)->hasAttr("tsp.program")) {
     auto read = tspc::ir::Program::read(*module);
@@ -1967,6 +2045,10 @@ int main(int argc, char **argv) {
       return 1;
     }
     program = *read;
+    if (tspc::ir::hasWindows(*module) && read->level != tspc::ir::Level::Scheduled) {
+      errs() << "tspc-sched: indexed I/O requires a verified IR-4 schedule\n";
+      return 1;
+    }
     if (read->level == tspc::ir::Level::Scheduled) {
       auto schedAttr = (*module)->getAttrOfType<mlir::DictionaryAttr>("tsp.schedule");
       auto format = schedAttr ? schedAttr.getAs<mlir::StringAttr>("format") : mlir::StringAttr();
@@ -1999,6 +2081,8 @@ int main(int argc, char **argv) {
         errs() << "tspc-sched: options invalidate frozen schedule\n";
         return 1;
       }
+      if (tspc::ir::hasWindows(*module))
+        return emitIndexed(*read, *module) ? 0 : 1;
     }
   }
   double parseS = secs(t0);
@@ -2315,6 +2399,20 @@ int main(int argc, char **argv) {
         for (const std::string &path : roundOts)
           sys::fs::remove(path);
         emittedOts.clear();
+      }
+      if (!marked && preCutReorderOpt && !popt.sinkStateWrites && !chipSys.hasExplicitChips &&
+          !popt.plan && popt.groups == 1 && popt.chipOverride.empty() &&
+          llvm::is_contained(textCapacity, char(1))) {
+        // A resident interval can prevent every smaller cut. Try again
+        // with disjoint state lifetimes before declaring it infeasible.
+        popt.allowPreCutReorder = true;
+        popt.sinkStateWrites = true;
+        popt.budgetScale.clear();
+        popt.dense.clear();
+        popt.fetchGap = 0;
+        canLighten = inheritShares = true;
+        errs() << "tspc-sched: retrying text placement with deferred independent state writes\n";
+        continue;
       }
       if (!marked) {
         errs() << "tspc-sched: instruction paging cannot progress within the fixed placement/fetch resources";

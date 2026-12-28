@@ -16,8 +16,8 @@ def run(matrix):
     profiles = [r["profile"] for r in matrix["supported"] + matrix["rejected"]]
     if (
         not matrix["passed"]
-        or len(set(profiles)) != 29
-        or len(matrix["supported"]) != 23
+        or len(set(profiles)) != 30
+        or len(matrix["supported"]) != 24
         or len(matrix["rejected"]) != 6
     ):
         raise ValueError("requires full native profile matrix")
@@ -34,7 +34,7 @@ def run(matrix):
                 d = compile_onnx(graph, config=c, work_dir=work)
             except CompilationError as e:
                 if (
-                    i < 23
+                    i < len(matrix["supported"])
                     or e.phase != "target"
                     or e.verdict != "UnsupportedSignature"
                     or p not in str(e)
@@ -42,7 +42,7 @@ def run(matrix):
                     raise
                 rows.append(dict(profile=p, verdict=e.verdict, diagnostic=str(e)))
                 continue
-            if i >= 23:
+            if i >= len(matrix["supported"]):
                 raise AssertionError("unexpected accepted profile " + p)
             ref = compile_onnx(graph, config=Config(profile=p, route="reference"), work_dir=work)
             with load(ref) as device:

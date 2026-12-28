@@ -133,6 +133,30 @@ bool tspc::sched::loadMachine(llvm::StringRef path, std::string &error) {
   m.sha256 = llvm::toHex(llvm::SHA256::hash(arrayRefFromStringRef((*buf)->getBuffer())), /*LowerCase=*/true);
   m.profile = o->getString("profile").value_or("").str();
   m.asmName = o->getString("asm_name").value_or(m.profile).str();
+  if (auto abi = o->getString("external_io")) {
+    if (*abi != "indexed-dma-v1") {
+      error = file + ": unknown external I/O ABI";
+      return false;
+    }
+    m.indexedDMA = true;
+    if (o->get("stream_placement")) {
+      auto plan = o->getObject("stream_placement");
+      auto fields = plan ? plan->getArray("assignment") : nullptr;
+      m.ingress = plan ? plan->getString("ingress").value_or("").str() : "";
+      if (!fields || fields->size() != 21 || m.ingress.empty()) {
+        error = file + ": invalid stream placement fields";
+        return false;
+      }
+      for (auto &field : *fields) {
+        auto v = field.getAsInteger();
+        if (!v || *v < 0 || *v > 255) {
+          error = file + ": invalid stream placement integer";
+          return false;
+        }
+        m.streamPlacement.push_back(*v);
+      }
+    }
+  }
   m.superlanes = geti(*o, "superlanes");
   m.vlanes = geti(*o, "vlanes");
   m.streams = geti(*o, "streams");
@@ -230,7 +254,9 @@ bool tspc::sched::loadMachine(llvm::StringRef path, std::string &error) {
   g.TextBase = M.words - M.words / 8;
   g.PresentPerHemi = M.slicesPerHemisphere;
   g.Quads = std::max(1, M.slicesPerHemisphere / 4);
-  g.MapQuad = std::max(1, g.Quads - 2);
+  // The compact array has no room for two *exclusive* map quads.
+  // Share the inner one using the same bank allocator as runtimeMap.
+  g.MapQuad = std::max(1, g.Quads - (g.PresentPerHemi < 16 ? 1 : 2));
   g.BlockRows = M.f16Rows;
   g.Fp8BlockRows = M.mxmRows;
   g.BlockCols = M.vlanes;

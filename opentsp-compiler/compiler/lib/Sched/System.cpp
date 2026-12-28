@@ -572,6 +572,41 @@ bool System::run(ModuleOp module, llvm::StringRef funcName, PlaceOptions opt, in
       llvm::none_of(ops, [](Operation *op) {
         return op->hasAttr("tsp_part.chip") || op->hasAttr("tsp_part.stage");
       })) {
+    // A mutable resident cannot span a cut. When paging fails, sinking
+    // its first write to its first read can separate otherwise overlapping
+    // state lifetimes. Distinct resident symbols do not alias. Never cross
+    // another access to the same symbol, a collective, or a commit.
+    bool reorderedAny = false;
+    if (opt.sinkStateWrites) {
+      // Work backwards so multiple writes keep their relative order.
+      for (auto *op : llvm::reverse(ops)) {
+        auto write = dyn_cast<tt::WriteRowOp>(op);
+        if (!write || !state.count(write.getTable().str()))
+          continue;
+        bool crossed = false;
+        for (auto *next = op->getNextNode(); next; next = next->getNextNode()) {
+          if (isCollectiveOp(next) || isa<tt::CommitOp, func::ReturnOp>(next) || next->getNumRegions())
+            break;
+          if (auto access = memoryAccess(next)) {
+            if (access->symbol == write.getTable()) {
+              if (crossed) {
+                op->moveBefore(next);
+                reorderedAny = true;
+              }
+              break;
+            }
+            crossed |= state.count(access->symbol.str()) != 0;
+          } else if (next->getNumResults() == 0) {
+            break;
+          }
+        }
+      }
+      if (reorderedAny) {
+        ops.clear();
+        for (Operation &op : body)
+          ops.push_back(&op);
+      }
+    }
     auto prePlanes = [](Type t) -> int {
       auto v = dyn_cast<VectorType>(t);
       if (!v)
@@ -599,7 +634,6 @@ bool System::run(ModuleOp module, llvm::StringRef funcName, PlaceOptions opt, in
       }
     }
     const int nOps = int(ops.size());
-    bool reorderedAny = false;
     int i = 0;
     while (i < nOps) {
       if (isPreBarrier(ops[i])) {

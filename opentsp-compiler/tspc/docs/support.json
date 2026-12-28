@@ -403,7 +403,7 @@
       },
       "shape_constraints": "one/two rows; model dimensions adapted to profile",
       "layout_constraints": "fixture resident-state and matrix layouts",
-      "profile_constraints": "23 supported profiles; 6 below-floor rejection controls; >=2 planes and >=16 slices per hemisphere",
+      "profile_constraints": "24 supported profiles and 6 rejection controls. Each hemisphere needs >=2 planes and either 12 or >=16 slices",
       "numerical_policy": "numerics/README.md: L1/native comparison per profile",
       "evidence_level": "profile_fixture_native_execution",
       "test_entry_points": [

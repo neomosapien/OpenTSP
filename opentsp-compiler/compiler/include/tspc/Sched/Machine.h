@@ -84,6 +84,16 @@ struct Machine {
   std::vector<QueueInfo> queues;                      // by id order
   int numQueues = 144;
   std::vector<const QueueInfo *> queueById;           // O(1) lookup by queue id
+  // A compact layout needs one free quad per side for vector operands,
+  // in addition to the sixteen byte planes of a cross-hemisphere MXM load.
+  bool supportsPlacement() const {
+    return slicesPerHemisphere >= 16 ||
+           (slicesPerHemisphere % 4 == 0 && 2 * (slicesPerHemisphere - 4) >= 16);
+  }
+  bool indexedDMA = false;
+  // Optional implementation calibration, independent of a program.
+  std::string ingress;
+  std::vector<int> streamPlacement; // free quads, first issue, ACC delay, fetch phase, slice assignment
   int maccQueueBase() const { return numQueues; }
   int queueSlotCount() const { return numQueues + 4; }
 

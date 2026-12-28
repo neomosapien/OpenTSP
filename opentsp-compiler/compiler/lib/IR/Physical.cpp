@@ -1,5 +1,6 @@
 #include "tspc/IR/ElementStorage.h"
 #include "DeviceBlock.h"
+#include "Windows.h"
 #include "tspc/Source/SourceOps.h"
 #include "tspc/Kernel/KernelOps.h"
 #include "tspc/Part/PartDialect.h"
@@ -386,11 +387,16 @@ FailureOr<OwningOpRef<ModuleOp>> buildTiles(ModuleOp source, Program program, in
            << sched::machine().profile
            << " is below supported floor (requires mxm.planes_per_hemisphere >= 2, got "
            << sched::machine().planesPerHemisphere << ")";
-  if (sched::machine().slicesPerHemisphere < 16)
+  if (!sched::machine().supportsPlacement())
     return source.emitError("profile ")
            << sched::machine().profile
-           << " is below supported floor (requires slices_per_hemisphere >= 16, got "
+           << " is below supported floor (requires 12 compact slices or slices_per_hemisphere >= 16, got "
            << sched::machine().slicesPerHemisphere << ")";
+  if (indexedABI(program)) {
+    if (sequenceCapacity >= 0 || elementCapacity >= 0 || stringCapacity >= 0)
+      return source.emitError("indexed I/O requires static tensor arguments");
+    return buildWindows(source, program, *index, approximateF32Matmul);
+  }
   auto distInputs = dist.getAs<DenseI64ArrayAttr>("inputs");
   auto distOutputs = dist.getAs<DenseI64ArrayAttr>("outputs");
   auto distPlacement = dist.getAs<DenseI64ArrayAttr>("placement");
@@ -1358,7 +1364,7 @@ LogicalResult verifyPhysical(ModuleOp module, const Program &program) {
     return module.emitError("IR-4 requires a schedule");
   auto walk = module.walk([&](Operation *op) {
     if (op == module.getOperation() ||
-        isa<func::FuncOp, func::ReturnOp, tile::CommitOp,
+        isa<func::FuncOp, func::ReturnOp, tile::CommitOp, tile::WindowOp,
             part::AllReduceOp, part::ReduceScatterOp, part::AllGatherOp, part::AllToAllOp>(op))
       return WalkResult::advance();
     if ((op->getName().getDialectNamespace() == "arith" || isa<math::AbsFOp, math::AbsIOp, math::RsqrtOp, math::ExpOp, math::TanhOp, tile::ShiftOp, tile::ConvertOp, tile::ReduceOp, tile::DistributeFirstOp, tile::ReduceBcastOp, tile::MatvecConstOp>(op)) && op->getNumResults() == 1 &&

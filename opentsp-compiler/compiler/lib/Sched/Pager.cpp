@@ -91,7 +91,7 @@ struct PagerState {
   std::vector<Extern> externs;
   // Slice IDs are dense. The upper bound moves downward on commitment,
   // while tentative words are cleared after each placement trial.
-  std::vector<int> top, bottom, trialWords;
+  std::vector<int> top, bottom, trialWords, spareBase;
   llvm::DenseSet<std::pair<int, long>> fetchSlot, insnSlot;     // pager slots
   llvm::DenseSet<std::tuple<int, long, int>> rSlot;              // (slice, cycle, thread) R taken by the pager
   llvm::DenseSet<std::pair<int, long>> trialSlot;                // host slots of the attempt in progress
@@ -193,8 +193,17 @@ Pager::Pager(Scheduler &s) : s(s), st(std::make_unique<PagerState>()) {
   // boundary. The scheduler has committed every data location by now.
   for (int sl = 0; sl < Slices; ++sl) {
     int low = std::max(s.alloc.next(sl, 1), s.alloc.pinnedEnd(sl));
-    if (!s.reuse && !(sl < int(s.res.dense.size()) && s.res.dense[sl]))
+    // On a compact array use actual committed high-water marks on every
+    // slice. A stream fetch can run out of space on the supplying queue.
+    if (geometry().PresentPerHemi >= 16 && !s.reuse && !(sl < int(s.res.dense.size()) && s.res.dense[sl]))
       low = std::max(low, geometry().TextBase);
+    // Once data allocation has ended, local IfetchM may also use
+    // the unallocated tail of bank 0. Keep two separate intervals so
+    // no page can straddle a bank or cover an inherited data word.
+    int spare = geometry().ValueBase;
+    if (geometry().PresentPerHemi < 16 && machine().present(sl))
+      spare = std::min(spare, std::max(s.alloc.next(sl, 0), s.alloc.pinnedEnd(sl)));
+    st->spareBase.push_back(spare);
     st->bottom.push_back(low);
     st->top.push_back(geometry().SliceWords);
     st->trialWords.push_back(0);
@@ -276,14 +285,23 @@ public:
     // Reservations consume aligned, equal-width words from the top.
     // Only the first one can introduce an alignment gap.
     int64_t next = int64_t(a) - a % n - int64_t(k) * n;
-    if (next < lo)
+    if (next >= lo)
+      return int(next);
+    if (n != 2 || a < geometry().ValueBase || (a == geometry().ValueBase && lo < a))
+      return std::nullopt;
+    int first = std::max(0, (a - a % n - lo) / n);
+    next = int64_t(geometry().ValueBase) - int64_t(k - first) * n;
+    if (next < st.spareBase.at(sl))
       return std::nullopt;
     return int(next);
   }
   std::optional<int> take(int sl, int n) {
     auto a = peek(sl, n);
-    if (a)
+    if (a) {
+      if (*a < geometry().ValueBase)
+        st.bottom[sl] = st.spareBase[sl];
       st.top[sl] = *a;
+    }
     return a;
   }
 

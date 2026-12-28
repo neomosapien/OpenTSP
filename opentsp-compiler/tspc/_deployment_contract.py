@@ -6,6 +6,12 @@ from math import prod
 
 from .contracts import NATIVE, build_seal, departure, digest, positive
 
+
+def _present_slice(q, target):
+    """MEM queue numbering reserves 44 entries per hemisphere, including absent slices."""
+    return type(q) is int and 0 <= q < 88 and q % 44 < target.slices_per_hemisphere
+
+
 _NATIVE_PORT_DTYPES = frozenset(
     {
         "float16",
@@ -271,7 +277,7 @@ def _storage(system, target, inputs, ports, types):
             and len(h["slices"]) == (2 if expected == "f16" else 4)
             and len(set(h["slices"])) == len(h["slices"])
             and all(
-                type(s) is int and 0 <= s < target.slices_per_hemisphere * 2 for s in h["slices"]
+                _present_slice(s, target) for s in h["slices"]
             ),
             "invalid device home",
         )
@@ -304,7 +310,8 @@ def _reference(doc, config, target):
         and not doc["receives"]
         and positive(slots)
         and slots == (config.scratch_slots or 4)
-        and (len(doc["inputs"]) + slots) * 4 <= target.slices_per_hemisphere
+        and len(doc["inputs"]) + 1 <= target.slices_per_hemisphere // 4
+        and len(doc["inputs"]) + slots <= 2 * (target.slices_per_hemisphere // 4)
         and positive(vectors)
         and vectors <= config.max_vectors
         and vectors == (prod(shape) + target.vlanes - 1) // target.vlanes
@@ -366,7 +373,7 @@ def _check_home(slot, target, expected_dtype=None):
         and len(h["slices"]) in (1, 2, 4)
         and (expected_dtype is None or len(h["slices"]) == expected_slices)
         and len(set(h["slices"])) == len(h["slices"])
-        and all(type(s) is int and 0 <= s < target.slices_per_hemisphere * 2 for s in h["slices"]),
+        and all(_present_slice(s, target) for s in h["slices"]),
         "invalid device home",
     )
 

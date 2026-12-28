@@ -391,8 +391,8 @@ def _admit(bundle, allocated_chips, topology, profile):
     config = machine.load(target)
     _require(config.planes_per_hemisphere >= 2,
              f"profile {target} is below supported floor (requires mxm.planes_per_hemisphere >= 2, got {config.planes_per_hemisphere})")
-    _require(config.slices_per_hemisphere >= 16,
-             f"profile {target} is below supported floor (requires slices_per_hemisphere >= 16, got {config.slices_per_hemisphere})")
+    _require(machine.supports_placement(config.slices_per_hemisphere),
+             f"profile {target} is below supported floor (requires 12 compact slices or slices_per_hemisphere >= 16, got {config.slices_per_hemisphere})")
     for field, minimum in (("dp_replicas", 1), ("rows", 1), ("groups", 1), ("slots", 0), ("state_slots", 0)):
         _require(_integer(data[field], minimum), f"invalid {field}")
     page = data["page_size"]

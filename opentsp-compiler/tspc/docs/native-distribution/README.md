@@ -29,7 +29,7 @@ Native multi-rank compilation extends OpenTSP's typed IR pipeline (`IR-1` -> `IR
 
 `TilePass` (`Physical.cpp`) lowers multi-rank, collective, physical-bound, or `timing=independent` IR-2 modules while keeping singleton (`!isDistributed`) IR-3 `@tile` ops and `tsp.layout` byte-for-byte unchanged:
 
-1. **Supported machine floor**: profiles below `mxm.planes_per_hemisphere >= 2` and `slices_per_hemisphere >= 16` are rejected before multi-rank lowering.
+1. **Supported machine floor** requires at least two planes on each side and either 12 or at least 16 slices on each side. In the compact layout, a 16-way weight read straddles the seam, leaving a quad on each side for operands.
 2. **Per-op chip ownership and hard pins**: an `OpBuilder::Listener` (`ChipStampListener`) stamps `tsp_part.chip` onto every non-constant, non-collective, non-return operation emitted while lowering each IR-1 node, mapping logical ranks through `binding` when present, and projects IR-2 hard `pins` to concrete `@tile` op indices in `tsp.layout.pins`.
 3. **Native collective lowering (`DeviceCollective.cpp`)**: `DeviceBlock::collective` lowers `kernel::CollectiveOp` directly into `tsp_part.{all_reduce,reduce_scatter,all_gather,all_to_all}` over `vector<Lxf16|f32>` (without `tsp_part.chip`), translating logical rank lists to physical chip lists via `binding`.
 4. **Multi-rank persistent state commits (`DeviceState.cpp`)**: external state writes are grouped by their writer rank (`latestWriteChip` / `stateResourceChip`), emitting one `tsp_tile.commit` per stateful chip cleanly handled before `func.return` (`Walk.cpp` uses `op.getBlock()->getTerminator()`).
@@ -68,7 +68,7 @@ Multi-chip distributed execution adds C2C link provenance, external topology sup
 
 3. **Distributed execution verification coverage (`tspc-source-devicedistexec`)**:
    - **All 24 `bind(4,4)` diamond bindings x 2 feeds** (48 ISS runs) + repeated 5-group x 3-step `independent_groups` (`mini`, `ref`) reconciled across timing/jitter specs with `verify_links`.
-   - **Full 29-profile matrix**: 23 positive profiles (`>= 2` planes/hemisphere, `>= 16` slices/hemisphere) compiled & executed end-to-end on ISS + 6 below-floor profiles (`test/fetch_alt`, `test/link_tight`, `test/mid_min`, `test/mini_small`, `test/one_plane`, `test/ref_small`) rejected with `"below supported floor"`.
+   - **Full 30-profile matrix** covers 24 profiles, including `tang138k`, with ISS execution and 6 below-floor profiles (`test/fetch_alt`, `test/link_tight`, `test/mid_min`, `test/mini_small`, `test/one_plane`, `test/ref_small`) rejected with `"below supported floor"`.
    - **Multi-node & multi-hop relays**: 16-chip 2-node Dragonfly concurrent `V=4` `all_reduce`, 16-chip 2-hop cross-node transit relay (`0 -> 8 -> 9`, chip `8` `relay_only`), and 3-chip custom line relay (`0 -> 1 -> 2`, chip `1` `relay_only`).
    - **289-chip relocated multi-rack execution**: 37 independently relocated stages (36 x 8-chip coupled stages + 1 x 1-chip head) across 2 racks (289 distinct active physical chips, distinct weights per stage, persistent state preserved via `dev.restart()` over 2 sequential steps, 74 stage executions, 2,304 plane hops).
    - **6 negative controls**: substituted machine profile rejection in `tspc-opt`/`tspc-sched`, idle-counted-as-compute failure, hidden-relay failure, omitted-stage / template-shortcut evidence failures, and mismatched `--topology` + tampered `verify_links` failure.

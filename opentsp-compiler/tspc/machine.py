@@ -48,6 +48,11 @@ def _validate_descriptor(m, target):
         raise ValueError(f"machine descriptor requires c2c and mxm objects: {target}")
 
 
+def supports_placement(slices):
+    """A 16-way matrix read plus one full quad on either side for operands."""
+    return slices >= 16 or (slices % 4 == 0 and 2 * (slices - 4) >= 16)
+
+
 def load(profile="ref"):
     """The machine description of a profile name ("ref", "mini", "test/sl8") or a description file."""
     raw = os.fspath(profile)
