@@ -14,6 +14,18 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SHARED = {
+    "images/tang138k-placement.svg": "docs/images/tang138k-placement.svg",
+    "images/tang138k-head.svg": "opentsp-compiler/tspc/docs/tang/tang138k-head.svg",
+    "images/tang138k-lowering.svg": "opentsp-compiler/tspc/docs/tang/tang138k-lowering.svg",
+    "images/tang138k-board.svg": "docs/images/tang138k-board.svg",
+    "images/tang138k-bsram.svg": "docs/images/tang138k-bsram.svg",
+    "images/tang138k-core.svg": "docs/images/tang138k-core.svg",
+    "images/tang138k-critical.svg": "docs/images/tang138k-critical.svg",
+    "images/tang138k-die.svg": "docs/images/tang138k-die.svg",
+    "images/tang138k-package.svg": "docs/images/tang138k-package.svg",
+    "images/tang-mega-138k-pro.jpg": "opentsp-compiler/tspc/docs/tang/tang-mega-138k-pro.jpg",
+    "images/LICENSE.sipeed.txt": "opentsp-compiler/tspc/docs/tang/LICENSE.sipeed.txt",
+    "ai-native/placement.csv": "docs/tang138k-placement.csv",
     "ai-native/run.json": "docs/tang138k-run.json",
     "images/opentsp-logo.svg": "docs/images/opentsp-logo.svg",
     "images/opentsp-icon.svg": "docs/images/opentsp-icon.svg",

@@ -13,6 +13,57 @@ The `tang138k` prototype runs a compiled [TinyStories-8M](https://huggingface.co
 
 [Build the board image](../opentsp-compiler/tspc/docs/guide/README.md) · [Build and configure the FPGA](fpga-prototype-board.md) · [Measurement method](#measured-performance) · [Run record and hashes](tang138k-run.json) · [Supported subset](#limits)
 
+## Identify the board
+
+[![Sipeed Tang Mega 138K Pro Dock, with the GW5AST module in the middle, DDR3 at its right and the USB debugger on the right edge](../opentsp-compiler/tspc/docs/tang/tang-mega-138k-pro.jpg)](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html)
+
+The photograph shows the Sipeed Tang Mega 138K Pro system-on-module on its Pro Dock. Find the square FPGA in the center and the two DDR3 packages immediately to its right. On the right edge, the lower of the two USB-C sockets is labeled JTAG & UART. The DC input sits above them. This is a product photograph. It cannot identify the markings on the tested unit.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](../opentsp-compiler/tspc/docs/tang/LICENSE.sipeed.txt)
+
+| Layer | Product or device capacity | Connection to the measured prototype |
+|---|---|---|
+| Pro module | 50 × 70 mm, 22 nm Gowin Arora V GW5AST-LV138FPG676AC1/I0 | The flow selected device version B. [Sipeed’s revision notes](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) explain the B/C distinction for shadow RAM. This build disables distributed SRAM and uses no `RAM16` cells. |
+| FPGA package | FPG676A, 27 × 27 mm, 1 mm pitch, 676 ball positions, 312 I/Os | The routed port report identifies 85 signals. Package coordinates and die row/column numbers are different address systems. |
+| Fabric | 138,240 LUT4s and 138,240 fabric registers, 298 DSP units, 12 PLLs, 16 global clocks | 50 MHz processor, 100 MHz DDR user interface. The router's register denominator also includes I/O capacity. |
+| Block SRAM | 340 blocks × 18 Kibit = 6,120 Kibit = 765 KiB of raw bits | All 340 blocks are occupied. Packing, read ports and parity widths determine usable capacity. Architectural SRAM consumes 87 blocks for 192 KiB of payload. |
+| External storage | Two 512 MB DDR3 packages and two 128 Mbit flash devices | The DDR3 controller drives a 32-bit bus. Weights, stage text, transfer lists and KV live in DDR3. The tested configuration leaves flash untouched. |
+| Dock | 12 V DC input, USB JTAG/UART debugger, six user LEDs, four buttons, PCIe edge, two SFP+ cages and a Gigabit Ethernet port | Xlb3 uses JTAG for commands and replies. PCIe, the transceivers, Ethernet and the hard AE350 processor do no inference work. |
+
+See the [Arora V family](https://www.gowinsemi.com/en/product/arora-v-fpga/), [device tables 1-1 and 1-2](https://cdn.gowinsemi.com.cn/DS1239E.pdf#page=11) and [controller configuration](https://github.com/sipeed/TangMega-138KPro-example/tree/d3cebf1703f1bcd06dca8a53bf2b660c86a5ec16/ddr_test/Hynix_400MHz). Board-level capability, a configured clock and measured traffic answer different questions. The rates below use the actual 400 MHz DDR interface configuration. The tested memory part number was unreadable.
+
+## From the die to the RTL
+
+![Schematic of the GW5AST resource bands aligned with the corresponding logic, SRAM, arithmetic, clocks and I/O of the OpenTSP implementation](images/tang138k-die.svg)
+
+Read this schematic alongside [Gowin DS1239-1.0.3E, figure 2-1](https://cdn.gowinsemi.com.cn/DS1239E.pdf#page=14). A configurable function unit (CFU) provides logic and registers. A configurable logic section (CLS) is a finer unit the router reports. The colored stripes explain which resource classes serve which RTL. A schematic cannot locate an individual multiplier. The [package map](#from-the-dock-to-the-package), [block RAM placement](#where-the-memories-land) and [critical path](#a-setup-path-in-physical-coordinates) use tool coordinates.
+
+| Follow a signal | RTL hierarchy under `tang138k_top` | Resource and boundary |
+|---|---|---|
+| A request or a returned token | [JTAG link](../opentsp-fpga/board/link.sv) → [board sequencer](../opentsp-fpga/rtl/tang_board.sv) | Dedicated `GW_JTAG` registers and asynchronous FIFOs cross TCK into the core clock domain. |
+| A program stage | `u_board` → `u_core` → queue generators | The sequencer prefetches text. The seven groups decode from synchronous memory into ready events. |
+| A committed operand | [`u_board/u_core/u_store`](../opentsp-fpga/rtl/tang_store.sv) | 87 SRAM blocks and 46 committed-stream blocks supply data. Physical backpressure can stop the next date. |
+| A matrix product | `u_core/u_mxm` → [dot pipeline](../opentsp-fpga/rtl/mxm_dot.sv) | 17 memory blocks, DSP products and an exact reduction before f32 rounding. A block consumes two input beats per row. |
+| A vector or switch operation | `u_core/u_vxm`, `u_core/u_sxm` | Two vector pipelines share function hardware. The switch routes eight bytes per clock. Synthesis reports six and zero block RAMs respectively. |
+| A future result | `u_store/u_dates` → pending → committed | Reservation logic assigns the logical date. A 75-block store separates fill time from visibility. |
+| A model read or KV write | [`u_board` DMA](../opentsp-fpga/rtl/board_dma.sv) → [`u_bridge`](../opentsp-fpga/rtl/board_cdc.sv) → `u_ddr3` | Core requests cross to the 100 MHz user clock. The bridge consumes 17 block RAMs and the DDR IP consumes 24. |
+
+### From the Dock to the package
+
+![Routed port coordinates on the 26 by 26 package index. DDR3 uses banks 6 and 7, JTAG uses bank 10, system signals use banks 3 and 4](images/tang138k-package.svg)
+
+The diagram indexes all 676 ball positions with A1 at the upper left. Colored points are the 85 ports in `tang138k.rpt.txt`, section 7. Gray positions include supply, ground, reserved and unused balls. Use the [physical constraints](../opentsp-fpga/board/tang138k_pro.cst) and the [schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) for board orientation. Dedicated JTAG ports appear in the report even though the user constraints omit their locations.
+
+| Bank | Named ports | Examples and purpose |
+|---|---:|---|
+| 6 | 44 | 32 data, 4 data mask and 4 complementary DQS pairs |
+| 7 | 27 | 15 address, 3 bank, CK pair, CKE, CS, RAS, CAS, WE, ODT and reset |
+| 10 | 4 | H12 TCK, H11 TMS, H10 TDI, J10 TDO |
+| 3 | 8 | P16 `sys_clk`, P15 TX, N16 RX and LEDs 1 through 5 |
+| 4 | 2 | K16 active-low reset, J14 LED 0 |
+
+For example, a store to the transposed V cache can update one byte of a 32-byte vector. `top.sv` inverts the 32 byte enables into the controller mask. The controller presents four physical mask pins over eight DDR transfers. A logical 25-bit vector index selects a 32-byte location. The IP receives `{1'b0, address, 3'b000}` in units of 32-bit words. Address geometry, byte enables and data width must agree across this boundary.
+
 ## Board data path
 
 ![JTAG connects the host to the sequencer and two-superlane core. A separate 256-bit DDR3 path supplies program and model data.](images/tang138k-board.svg)
@@ -21,7 +72,7 @@ The `tang138k` prototype runs a compiled [TinyStories-8M](https://huggingface.co
 2. **Run a list.** The [sequencer](../opentsp-fpga/rtl/tang_board.sv) prefetches stage text, loads instruction queues (IQs) between runs, then starts the core. The [DMA engine](../opentsp-fpga/rtl/board_dma.sv) walks transfer descriptors. Position, layer and token indices select rows without a host round trip.
 3. **Compute and retain state.** Stage restarts preserve SRAM. The compiler schedules the core's receive and send instructions against DMA. The board keeps the key/value (KV) cache in DDR3 across positions. It feeds the greedy choice back as the next input and reports each ID, then the clock and cycle counters.
 
-The [top level](../opentsp-fpga/board/top.sv) uses the 50 MHz crystal on [pin P16](../opentsp-fpga/board/tang138k_pro.cst) for `sys_clk`. The DDR3 configuration has 15 row bits, 10 column bits, three bank bits and a 32-bit bus at 400 MHz. Double data rate gives a theoretical 3.2 GB/s, equal to 32 bytes × 100 MHz on the user port. Arbitration, command acceptance, stalls and byte masks reduce useful throughput. The diagram shows functional connections. The actual placement comes from the vendor router.
+The [top level](../opentsp-fpga/board/top.sv) uses the 50 MHz crystal on [pin P16](../opentsp-fpga/board/tang138k_pro.cst) for `sys_clk`. The DDR3 configuration has 15 row bits, 10 column bits, three bank bits and a 32-bit bus at 400 MHz. Double data rate gives a theoretical 3.2 GB/s, equal to 32 bytes × 100 MHz on the user port. Arbitration, command acceptance, stalls and byte masks reduce useful throughput. The diagram shows functional connections. The placement view below locates the board, bridge and core memories.
 
 The [clock bridge](../opentsp-fpga/rtl/board_cdc.sv) separates commands from replies. Each FIFO synchronizes registered Gray pointers through two registers. DDR-side pointers are presented on the falling edge. The controller reserves a response tag before a read, caps outstanding reads at 60 and has a 128-entry return FIFO. Byte enables support updates to the transposed value cache.
 
@@ -43,7 +94,7 @@ The [OpenTSP profile](../opentsp-fpga/config/tang138k.json) defines the geometry
 
 The [core](../opentsp-fpga/rtl/tang_core.sv) has seven hardware event generators, four for memory and one each for vector, matrix/switch and link queues. They decode parcels and loops ahead of execution. The issue state machine selects ready events and waits for physical operands, space, ingress data and execution results. It shares datapaths between events within an architectural cycle. A matrix product can proceed while the front end does other work. The cost of sharing is substantial, especially when streaming the vocabulary projection. A logical cycle can span many processor clocks.
 
-The vendor flow maps wide storage onto `SDPX9B` blocks, packs narrow memories into depth-appropriate configurations, and registers the memory outputs. The text prefetch FIFO and the seven event queues use synchronous RAM reads. Short delay lines use registers. The physical layout is whatever the routed reports show. The original exploration under `opentsp-fpga/floorplan` uses [Apicula](https://github.com/YosysHQ/apicula) data and is separate from this build.
+The vendor flow maps wide storage onto `SDPX9B` blocks, packs narrow memories into depth-appropriate configurations, and registers the memory outputs. The text prefetch FIFO and the seven event queues use synchronous RAM reads. Short delay lines use registers. Use the placement and timing views below to trace physical sites. The original exploration under `opentsp-fpga/floorplan` uses [Apicula](https://github.com/YosysHQ/apicula) data and is separate from this build.
 
 ![The issue logic reads committed streams, reserves dated results and feeds execution units. A 32-lane dot product uses two beats.](images/tang138k-core.svg)
 
@@ -60,6 +111,22 @@ The [vector engine](../opentsp-fpga/rtl/tang_vxm.sv) and [switch](../opentsp-fpg
 | Shift / Permute, Distribute | 12, 16 |
 | Matrix install, `ABC`, `ACC` | 14, 24, 46 |
 | Vector arithmetic, Exp / TanH / RSqrt | 24, 60 |
+
+### Follow one tile across the chip
+
+Take the first full chunk of the vocabulary projection, `contract131`. One 32 × 32 half-precision tile occupies 2,048 bytes, or 64 DDR vectors. At full utilization that many beats take 640 ns at the user port. The dot input alone takes 64 core clocks, or 1.28 µs. These are lower bounds for individual operations. They overlap and exclude arbitration, pipeline fill, retirement and stage loading.
+
+| Step | Clock or logical time | What changes |
+|---|---|---|
+| Fetch | DDR user clock | DMA reads the packed tile through the command FIFO. Reply tags direct each 256-bit vector to its consumer. |
+| Receive | Core clock and an architectural RX delay of 2 | The ingress path reserves a dated stream destination. An empty return FIFO holds physical progress. |
+| Install | Four groups of eight rows | Adjacent byte planes form f16 operands. Each superlane contributes half the row. |
+| Dot and accumulate | 64 input beats, then dependent results | MXM consumes two beats per row, accumulates over eight column tiles and reserves the result planes. |
+| Rank | After a chunk of row groups | Vector operations update the maximum and winner information. Only the selected index returns to the request loop. |
+
+![One 32 by 32 tile uses 64 DDR vectors. Twelve chunks of 127 groups and a tail of 47 feed the running maximum](../opentsp-compiler/tspc/docs/tang/tang138k-head.svg)
+
+The [compiler derivation](../opentsp-compiler/tspc/docs/architecture/README.md) explains how the graph selects this schedule. The stage reads 65,024 weight vectors. The ISS counts 65,264 logical cycles for it. Those nearby numbers have different units. The hardware counters below measure the cost of actually supplying the data and running the shared pipelines.
 
 ## Stream visibility under stalls
 
@@ -81,6 +148,35 @@ The [store](../opentsp-fpga/rtl/tang_store.sv) keeps all 256 data bits and 12 de
 The issue logic uses the diagonal modulo 64. At time `t` the store recovers the gap as `(diagonal + t) mod 64`, then selects committed row, stream and `(gap − t) mod 48`. Distinct live gaps from 0 through 44 cannot collide in this file at the same instant. The crucial extra rule is deferred retirement. Address arithmetic alone cannot prevent a premature overwrite.
 
 Startup primes the queue heads without consuming a logical cycle. Stage completion waits for outstanding stream commits, address configuration, fetched IQ delivery and physical drain. An instruction's consumer readiness delay alone does not create a pending architectural write. See [the alias test](../opentsp-fpga/tests/test_stream.py) and [the simulation monitor](../opentsp-fpga/sim/reuse_check.svh), which tracks full commit dates and uses an independent 64-diagonal shadow file.
+
+### Reproduce the stalled receive
+
+The following isolates the core from the physical board. Use the simulator paths from the [user guide](../opentsp-compiler/tspc/docs/guide/README.md#2-compile-and-run-without-a-board). From the repository root, generate the original three-stage fixture with one receive, no time shift and a shared diagonal. The fixture uses fixed test bytes and needs no checkpoint.
+
+```bash
+case_dir="$(mktemp -d)"
+python3 -B - "$case_dir" <<'PY'
+from pathlib import Path
+import runpy, sys
+fixture = runpy.run_path("opentsp-fpga/tests/test_stream.py")
+fixture["package"](Path(sys.argv[1]), separate=False, count=1, shift=0)
+PY
+python3 opentsp-fpga/sim/flat.py "$case_dir" > "$case_dir/flat"
+"$SIM" "$PROFILE" "$case_dir" --dump "$case_dir/reference" 1 0
+for gate in 0 20 80 160 4096; do
+    "$CORE" "$case_dir/flat" "$case_dir/ddr.bin" \
+        --check "$case_dir/reference" --delay-last "$gate" 1 0
+done
+```
+
+The [core harness](../opentsp-fpga/sim/core.cpp) withholds each stage's last input until the local clock index reaches the selected gate. That index is a minimum release time. It is not an additive delay. The sums below cover all three stages. Each run compared the stage-visible SRAM with the ISS, produced decimal 8,721 (`0x2211`) and reported `passed`.
+
+| Last input gate (clocks) | 0 | 20 | 80 | 160 | 4,096 |
+|---|---:|---:|---:|---:|---:|
+| Verilator core clocks | 294 | 295 | 338 | 498 | 8,370 |
+| Architectural cycles | 76 | 76 | 76 | 76 | 76 |
+
+The fixture also allows an independent diagonal as a control, a second receive, and shifts around the 48-slot file and 64-date rings. With a shift of `k` the expected count is `76 + k`. This experiment distinguishes unchanged architectural observations from a changing physical cost. The short test exercises the stream path. It leaves DDR training and clock-domain checks to other tests.
 
 ## What runs on the FPGA
 
@@ -150,6 +246,43 @@ Placement took 5 min 31 s and routing 41 min 11 s. The table uses `tang138k.rpt.
 
 All 340 memories are occupied (72 `SDPB`, 262 `SDPX9B`, four `pROM`, two `pROMX9`). The core's other 79 blocks split into 40 for queues and heads, eight directly under `u_core`, eight for ingress, six for the vector functions and 17 for MXM. Increasing IQ depth or widening a datapath may require repacking existing memories. High CLS occupancy also constrains placement even with unused logic.
 
+### Where the memories land
+
+A logical word spans several physical blocks. [`ram_sdp`](../opentsp-fpga/rtl/ram.sv) configures each Gowin `SDPX9B` as 2,048 × 9, 1,024 × 18 or 512 × 36. The primitive has separate read and write ports and a registered output. For logical width `W` and primitive width `B`, a bank occupies `ceil(W / B)` blocks. It takes two clocks from the RAM address to that output. The surrounding store adds its own address and selection registers. The issue logic prevents unsupported same-word collisions.
+
+| [Store instance](../opentsp-fpga/rtl/tang_store.sv) | Banks and depth | Width calculation | Physical blocks |
+|---|---|---|---:|
+| `g_pair[p].u_mem` | 3 × 2,048 | 3 × ceil(256 / 9) | 87 |
+| `g_pending[b].u_ram` | 2 × 2,048 | 2 × ceil(268 / 9) | 60 |
+| `u_other` | 1 × 1,024 | ceil(268 / 18) | 15 |
+| `g_parity[p].u_low` | 2 × 1,024 | 2 × ceil(256 / 18) | 30 |
+| `g_parity[p].u_high` | 2 × 512 | 2 × ceil(256 / 36) | 16 |
+| Total under `u_store` | | 87 + 75 + 46 | 208 |
+
+The parity banks contain `2 × (1024 + 512) = 3072` words, exactly `2 × 32 × 48` diagonals. Reading an odd-numbered stream and its neighbor advances the pair index in the even bank. A single physical copy can supply both. The high pending segment has room for 1,024 results from the non-VXM producers. Of those, 976 are addressable by the calendar.
+
+#### Placed memories and multipliers
+
+[![Eleven physical resource rows in Gowin GRID order. Six BSRAM rows contain 340 instances. Five DSP rows contain 75 arithmetic instances.](images/tang138k-placement.svg)](images/tang138k-placement.svg)
+
+The [placement table](tang138k-placement.csv) comes from a second native Mac build with placement export enabled. Its `.posp` file identifies each hard block by **GRID row and row-local resource index**. BSRAM uses the upper scale. DSP uses the lower scale. An A/B pair occupies the top and bottom halves of a split mark in this drawing. Those labels identify distinct resources. They do not establish that ECC is active. Consecutive rows on the page follow actual grid order. Horizontal distances are schematic because these two resource classes have different indexes. See [Gowin SUG1541, section 2.4](https://www.gowinsemi.com/en/document/main/database/14/?order=DESC&page=5&support_search=&type=version) for the naming convention.
+
+| RTL owner | BSRAM instances | DSP instances | Read this in the map |
+|---|---:|---:|---|
+| Architectural SRAM | 87 | 0 | Distributed over R10, R28, R46, R64, R82 and R100 |
+| Pending / committed | 75 / 46 | 0 | The committed file sits on the first four memory rows. Pending slots also reach the lower rows. |
+| IQs and queue heads | 40 | 3 | One DSP under each of the link, vector and matrix/switch queue hierarchies |
+| Core ingress and egress | 16 | 0 | Eight blocks for each direction |
+| MXM | 17 | 18 | Sixteen dot multipliers and two adder primitives. Dot instances occupy R37, R55, R73 and R91, at columns 140 through 176 |
+| VXM | 6 | 52 | The two lanes use four DSP instances on R19. The shared function hierarchy has another 48 |
+| Board and DMA | 12 | 2 | Eight text, two token and two link memories. The two DMA address products are at R73C17 and R91C17 |
+| Bridge and DDR IP | 17 / 24 | 0 | FIFOs bridge the two clocks. The DDR pins terminate on banks 6 and 7 |
+| **Total** | **340** | **75** | Instance count. The routed report separately charges 144.5 equivalent DSP units |
+
+**Trace a physical instance.** The low 9-bit fragment of SRAM bank 0's logical word is `u_store/g_pair[0].u_mem/g_part[0].u`. It is assigned to `BSRAM_R100[11][A]`. The first fragment of pending bank 1 is at `BSRAM_R82[23][B]`. The high part of the odd stream bank begins at `BSRAM_R46[27][B]`. Follow the 16 physical matrix product inputs to `u_mxm/u_dot/g_mul[0].u/g_in.u` for one example. The export gives `DSP_R73[56]` and explicitly annotates `R73C170`. The CSV leaves the column blank where the tool supplies none.
+
+The [repeat procedure](fpga-prototype-board.md#export-the-placed-hard-blocks) added `-gen_posp`. Both builds have identical synthesis resource files. The PnR text differs only in the design path, timestamp and tool runtime or memory use. The timing text differs only in the design path and timestamp. Of 37,279 lines in the two `.fs` files, only line 24, the creation-time comment, differs. The [run record](tang138k-run.json) keeps both complete hashes and the common digest after removing that single line. All hardware measurements below belong to the original Xlb3 configuration.
+
 ### Timing closure at 50 MHz
 
 The [SDC](../opentsp-fpga/board/tang138k_pro.sdc) defines five clocks. The 50 MHz core and the 100 MHz user port are timed against each other. The other clock groups are asynchronous to them. The timing report `tang138k.tr` lists 146,287 paths, 230,008 endpoints, zero setup and hold violations and zero total negative slack for each check.
@@ -166,7 +299,19 @@ The [SDC](../opentsp-fpga/board/tang138k_pro.sdc) defines five clocks. The 50 MH
 
 The report gives 50.484 MHz for the core and 113.112 MHz for the DDR user port as local Fmax estimates. The board ran at **50 and 100 MHz**. The constraints for the DDR memory clock, reference and JTAG clock are 400, 100 and 25 MHz respectively. Timing closure applies to the analyzed paths and models. It does not certify asynchronous crossings, board traces, DDR training or operation at a higher clock.
 
-Review the build warnings with the reports. In particular, `PR1014` flags generic routing on `sys_clk_d` and possible skew. Synthesis also reports width truncations, mixed assignments, RAM mapping and removed logic. Keep the post-synthesis address-loop and clock-crossing checks in the [qualification procedure](fpga-prototype-board.md#validate-address-loops-after-synthesis).
+The global resource table shows 7 of 8 PRIMARY resources and all 8 LW resources used. The memory clock uses HCLK0 on banks 6 and 7. These counts describe routing resources and differ from the five named SDC clocks. Review the build warnings with the reports. In particular, `PR1014` flags generic routing on `sys_clk_d` and possible skew. Synthesis also reports width truncations, mixed assignments, RAM mapping and removed logic. Keep the post-synthesis address-loop and clock-crossing checks in the [qualification procedure](fpga-prototype-board.md#validate-address-loops-after-synthesis).
+
+### A setup path in physical coordinates
+
+![Six landmarks along the worst reported sys_clk path. Net delay accounts for 12.358 ns of the 19.540 ns data path](images/tang138k-critical.svg)
+
+In `tang138k.tr`, locate **Setup Analysis Report[3] → Path1**. The diagram joins successive timing sites and groups repeated row/column pairs. The drawing preserves their coordinates. Actual switch boxes, wire lengths and track choices require the router database.
+
+1. The due register in memory queue 1 launches at `R43C93[2][B]`. [Priority selection](../opentsp-fpga/rtl/tang_core.sv) chooses `mg` and reads the selected event `me`. The select output at `R43C102` has reported fanout 52. Its net to `R43C87` takes 3.352 ns.
+2. Carry logic and pull control reach the store. The path passes `u_store/get_s1` at `R53C95` and `u_store/u_dates/reserve_at_12_s4` at `R60C111`. This couples the choice of an event to the accounting of future work.
+3. The enable on `tail_1_s1` at `R56C93[1][A]` controls the outstanding tail count. The core must drain late results before ending the stage. Adding a pipeline register on this path would require rechecking reservations, date advance and drain together.
+
+The report counts 17 logic levels. The data delay is `0.344 + 6.838 + 12.358 = 19.540 ns` (clock-to-Q, cell and routing). Launch clock insertion is about 5.939 ns. Both required and arrival times use the same reference edge, so `25.671 − 25.479 = +0.192 ns`. A long route in the control network explains why the remaining DSP count alone gives little information about the next achievable clock rate.
 
 ## Measured performance
 

@@ -22,6 +22,12 @@ The standard machine set includes the two-superlane `tang138k` profile.
 See [native compilation and the FPGA sequencer](tspc/docs/tang/README.md)
 for the ordinary tensor and indexed I/O interfaces.
 
+<a href="https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html"><img src="tspc/docs/tang/tang-mega-138k-pro.jpg" alt="Sipeed Tang Mega 138K Pro Dock with its FPGA module and two DDR3 packages" width="380"></a>
+
+**Sipeed Tang Mega 138K Pro Dock** · Gowin GW5AST-LV138FPG676AC1/I0 · 138,240 LUT4s · 340 block RAMs · 298 DSPs · 1 GB DDR3. The tested image uses a 50 MHz two-superlane core with 192 KiB of on-chip SRAM. The compiler can also target this machine in the ISS without the board.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](tspc/docs/tang/LICENSE.sipeed.txt)
+
 For source import into checked IR-0, see the
 [native semantic importer](tspc/docs/native-import/README.md). For the opt-in
 version 2 deployment compiler with explicit logical stages, chip bindings,

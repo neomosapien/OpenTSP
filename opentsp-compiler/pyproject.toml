@@ -33,4 +33,4 @@ opentsp_machine_specs = "compiler/machines"
 
 [tool.setuptools.package-data]
 opentsp_machine_specs = ["*.json"]
-tspc = ["docs/README.md", "docs/*/README.md", "docs/*.json", "docs/*.patch", "docs/examples/*.py", "docs/schemas/*.json"]
+tspc = ["docs/README.md", "docs/*/README.md", "docs/tang/*.jpg", "docs/tang/*.svg", "docs/tang/LICENSE.sipeed.txt", "docs/*.json", "docs/*.patch", "docs/examples/*.py", "docs/schemas/*.json"]

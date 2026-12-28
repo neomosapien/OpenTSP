@@ -32,3 +32,13 @@ OPENTSP_SHIP_PACKAGE="${OPENTSP_GPT2_4_PROGRAMS:-$HOME/.cache/opentsp/gpt2-four-
 Set `OPENTSP_SHOWCASE` and `OPENTSP_GPT2` for non-default TinyStories and GPT-2 test paths. Keep the sealed-package override local to this command. The two-layer GPT-2 test fixtures use their own generated cache.
 
 The worker and device tests use controlled failures to exercise error reporting and cleanup. Serving qualification also runs the actual engine and simulated chips. Cross-implementation comparison can catch divergent execution but inherits errors shared by the specification and its generated data. The separate numerical oracle and component proofs address specific parts of that risk. The [assurance limitations](assurance.md) define the remaining whole-machine and hardware scope.
+
+## Tang prototype checks
+
+<a href="https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html"><img src="../opentsp-compiler/tspc/docs/tang/tang-mega-138k-pro.jpg" alt="Sipeed Tang Mega 138K Pro Dock with its FPGA module and two DDR3 packages" width="380"></a>
+
+**Sipeed Tang Mega 138K Pro Dock** · GW5AST-LV138FPG676AC1/I0 · 138,240 LUT4s · 340 block RAMs · 298 DSP units · 1 GB DDR3. The measured two-superlane processor runs at 50 MHz with 192 KiB of on-chip SRAM.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](../opentsp-compiler/tspc/docs/tang/LICENSE.sipeed.txt)
+
+The tests above can run without a board. To qualify a hardware build, first [compare instruction results and stage state](../opentsp-compiler/tspc/docs/guide/README.md#5-compare-the-iss-and-rtl) and [delay the last input](fpga-prototype.md#reproduce-the-stalled-receive). Then match the [routed reports](fpga-prototype.md#synthesis-placement-and-routing) to the bitstream, confirm the actual device revision and use the [board procedure](fpga-prototype-board.md). Record the program identity, clocks, IDs and mutable KV region separately.

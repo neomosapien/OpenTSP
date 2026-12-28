@@ -19,6 +19,24 @@ There are two deployment formats.
   persistent buffers and queue images in volatile DDR. Architectural
   SRAM is entirely on chip.
 
+## Target and board contract
+
+<a href="https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html"><img src="tang-mega-138k-pro.jpg" alt="Sipeed Tang Mega 138K Pro Dock with its FPGA module and two DDR3 packages" width="430"></a>
+
+The tested Sipeed Tang Mega 138K Pro Dock uses a Gowin GW5AST-LV138FPG676AC1/I0 build targeting B. The device provides 138,240 LUT4s, 340 block RAMs and 298 DSP units. Two 512 MB DDR3 packages sit on the module beside the FPGA.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](LICENSE.sipeed.txt)
+
+| What code sees | How Xlb3 supplies it |
+|---|---|
+| 32-byte vectors and 24 active SRAM slices | 192 KiB on chip. The 50 MHz core schedules shared matrix, vector and switch hardware. |
+| One indexed input step | Boot, prefill and decode lists are loaded over JTAG. A local sequencer advances positions. |
+| External 32-byte addresses | 25-bit vector indices. A 100 MHz, 256-bit user port feeds the 400 MHz, 32-bit DDR3 interface. |
+| Program text | 128 32-bit units per active IQ. Additional text can enter through scheduled fetch pages. |
+| State | Mutable DDR spans and fixed spans receive different checks between runs. |
+
+Inspect the [machine file](https://github.com/neomosapiens/OpenTSP/blob/main/opentsp-compiler/compiler/machines/tang138k.json), [SDK profile](https://github.com/neomosapiens/OpenTSP/blob/main/opentsp-arch-spec/config/tang138k.json), [RTL mapping](https://github.com/neomosapiens/OpenTSP/blob/main/docs/fpga-prototype.md) and [hardware bring-up procedure](https://github.com/neomosapiens/OpenTSP/blob/main/docs/fpga-prototype-board.md). The measured board used the 15-row-bit controller. Verify the device revision and memory geometry of any other board.
+
 ## Compile a step
 
 After building the matching native tools and Python package, run from
@@ -163,6 +181,16 @@ after each non-boot launch. The last file holds raw state bytes.
 The regression suite also compiles a separate stateless retrieval
 graph, checks renamed graphs, and rejects early emission and changes
 to the frozen schedule.
+
+### Verify the launch lists before moving the files
+
+```bash
+python -m tspc.docs.examples.inspect_indexed "$PKG" --stats "$OUT/stats.tsv"
+```
+
+The [inspector](../examples/inspect_indexed.py) checks the local digests, selected schedule, header offsets and list terminators. For the example, expect 118 prefill and 158 decode launches. `image.bin` has 1,290,213 vectors including the lists and header. Use the [architecture guide](../architecture/README.md#reconstruct-the-linked-image) to decode the seven regions and reproduce the LM head's stage totals.
+
+If the model is unavailable, run the [checkpoint-free classifier](../examples/indexed_vote.py) as described in the [user guide](../guide/README.md#2-compile-and-run-without-a-board). Its four-launch decode list and empty prefix make a useful check that the target does not require the TinyStories graph.
 
 ## Run on a configured board
 

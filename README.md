@@ -23,6 +23,14 @@ Version 0.1 gives you an executable architecture, tools to program it, and a fas
 | [Experimental compiler](opentsp-compiler/README.md) | Static model import, scheduled programs and [recurrent ONNX compilation for Tang](opentsp-compiler/tspc/docs/tang/README.md) | Expand graph coverage and use physical execution costs in schedule selection. |
 | [FPGA prototyping](docs/fpga-prototype.md) | Two-superlane RTL subset and [TinyStories-8M measurements on the Tang Mega 138K Pro](docs/fpga-prototype.md#measured-performance) | Extend instruction coverage and compare the implementation with the architecture's conformance vectors. |
 
+## Running on a Tang Mega 138K Pro
+
+<a href="https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html"><img src="opentsp-compiler/tspc/docs/tang/tang-mega-138k-pro.jpg" alt="Sipeed Tang Mega 138K Pro Dock with its FPGA module and two DDR3 packages" width="420"></a>
+
+The [FPGA prototype](opentsp-fpga/README.md) runs two OpenTSP superlanes at 50 MHz on a **Sipeed Tang Mega 138K Pro Dock**. Its Gowin GW5AST-138 has 138,240 LUT4s, 340 block RAMs and 298 DSP units. The processor keeps 192 KiB of architectural SRAM on chip. The board’s 1 GB DDR3 holds weights, programs and persistent model state. The [compiled TinyStories-8M run](docs/fpga-prototype.md#measured-performance) reached 17.772 prefill and 7.394 decode tokens/s on one sequence.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](opentsp-compiler/tspc/docs/tang/LICENSE.sipeed.txt)
+
 ## Architecture inspiration
 
 OpenTSP is inspired by Groq's original Tensor Streaming Processor papers.
@@ -99,4 +107,4 @@ Pass external `.safetensors` weight packages with `--weights`. The assembler exi
 
 ## License
 
-OpenTSP uses the [Apache 2.0 license](LICENSE-APACHE-2.0). Architecture sources and implementation rationale are listed in the [provenance catalogue](opentsp-arch-spec/isa-db/provenance.yaml).
+OpenTSP uses the [Apache 2.0 license](LICENSE-APACHE-2.0). The [Sipeed product photo](opentsp-compiler/tspc/docs/tang/LICENSE.sipeed.txt) retains its MIT license. Architecture sources and implementation rationale are listed in the [provenance catalogue](opentsp-arch-spec/isa-db/provenance.yaml).

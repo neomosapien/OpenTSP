@@ -72,3 +72,16 @@ Multi-chip distributed execution adds C2C link provenance, external topology sup
    - **Multi-node & multi-hop relays**: 16-chip 2-node Dragonfly concurrent `V=4` `all_reduce`, 16-chip 2-hop cross-node transit relay (`0 -> 8 -> 9`, chip `8` `relay_only`), and 3-chip custom line relay (`0 -> 1 -> 2`, chip `1` `relay_only`).
    - **289-chip relocated multi-rack execution**: 37 independently relocated stages (36 x 8-chip coupled stages + 1 x 1-chip head) across 2 racks (289 distinct active physical chips, distinct weights per stage, persistent state preserved via `dev.restart()` over 2 sequential steps, 74 stage executions, 2,304 plane hops).
    - **6 negative controls**: substituted machine profile rejection in `tspc-opt`/`tspc-sched`, idle-counted-as-compute failure, hidden-relay failure, omitted-stage / template-shortcut evidence failures, and mismatched `--topology` + tampered `verify_links` failure.
+
+<details>
+<summary>Which Tang hardware does this profile describe?</summary>
+
+<a href="https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html"><img src="../tang/tang-mega-138k-pro.jpg" alt="Sipeed Tang Mega 138K Pro Dock with its FPGA module and two DDR3 packages" width="350"></a>
+
+**Sipeed Tang Mega 138K Pro Dock** · GW5AST-LV138FPG676AC1/I0 · 138,240 LUT4s · 340 block RAMs · 298 DSP units · 1 GB DDR3. The measured two-superlane processor runs at 50 MHz with 192 KiB of on-chip SRAM.
+
+[Sipeed board specifications](https://en.wiki.sipeed.com/hardware/en/tang/tang-mega-138k/mega-138k-pro.html) · [Pro schematics](https://dl.sipeed.com/shareURL/TANG/Mega_138K_Pro/02_Schematic) · [Gowin GW5AST data sheet](https://cdn.gowinsemi.com.cn/DS1239E.pdf) · [Photo by Sipeed, MIT](../tang/LICENSE.sipeed.txt)
+
+The distribution matrix above exercises logical placements in the ISS. The [actual FPGA sequencer](../tang/README.md#target-and-board-contract) runs one device-resident rank. The multiple launches in that image are local queue programs.
+
+</details>
