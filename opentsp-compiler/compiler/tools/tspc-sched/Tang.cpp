@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 #include <numeric>
 #include <optional>
 
@@ -40,8 +41,9 @@ int gap(int q, int row, bool write) {
 // One receive per clock. An IWS reads all the planes simultaneously.
 // For each phase (not each word) find an injective mapping to slices.
 // A single-slot ring has Countdown + Iterations, a two-slot ring also
-// needs two Step records. A write-loop reference cannot coincide with
-// a parcel that is configuring the read loop.
+// needs two Step records. The first load parcel must follow the store
+// setup. AGT references on W can run while R is configured (spec §4).
+// Never pair a read with a write to the same SRAM bank.
 std::optional<Route> match(int west, int east, int first, StringRef rows) {
   const auto &g = geometry();
   const auto &m = machine();
@@ -59,8 +61,7 @@ std::optional<Route> match(int west, int east, int first, StringRef rows) {
       int load = first - g.TMem - (g.GapMxmIn - gap(q, 1, true));
       int d = load - store;
       int config = d < Streams ? 2 : 4;
-      if (d <= config || d >= 2 * Streams || d % Streams == 0 ||
-          d % Streams + config >= Streams)
+      if (d <= config || d >= 2 * Streams || d % Streams == 0)
         continue;
       edges[p].push_back(q);
       delta[p][q] = d;
@@ -91,9 +92,9 @@ std::optional<Route> match(int west, int east, int first, StringRef rows) {
     if (!assign(p))
       return std::nullopt;
   }
-  // Estimate event arbitration pressure on the four physical generators.
-  // The fabric always serializes reads of the same bank. Spread competing
-  // requests at the same date first, then prefer shorter live ranges.
+  // Count same-date contenders within the four physical event generators.
+  // This is only a static proxy; the optional RTL tuner measures actual
+  // elapsed clocks including stream retirement and unit backpressure.
   int pressure = 0;
   for (int p = 0; p < Streams; ++p) {
     int q = r.home[p], t = (first - g.TMem - g.GapMxmIn + gap(q, 1, true)) % Streams;
@@ -113,16 +114,29 @@ std::optional<Route> match(int west, int east, int first, StringRef rows) {
   return r;
 }
 
-std::optional<Route> place(bool optimize) {
+Object describeRoute(const Route &r) {
+  Array home, distance;
+  for (int i = 0; i < Streams; i++) {
+    home.push_back(r.home[i]);
+    distance.push_back(r.distance[i]);
+  }
+  return Object{{"w", r.west}, {"e", r.east},
+                {"row", r.rows}, {"first", r.first}, {"spacing", r.period},
+                {"pressure", r.cost}, {"slice", std::move(home)}, {"age", std::move(distance)}};
+}
+
+std::optional<Route> place(bool optimize, Array &candidates) {
   const auto &g = geometry();
   std::optional<Route> best;
   const auto key = [](const Route &r) {
     return std::make_tuple(r.cost, r.first,
                            std::accumulate(r.distance.begin(), r.distance.end(), 0), r.rows);
   };
-  // A row can use two RX queues. A four-phase route has either one,
-  // two regularly spaced, or three references per side in each period.
-  for (StringRef pattern : {"E", "EW", "WE", "EEWW", "EWWE", "WEEW", "WWEE",
+  // Each side supplies up to two periodic RX queues. Enumerate the
+  // period-one, two and four colourings and keep a representative for
+  // each (pair of free quads, first issue date) for optional simulation.
+  std::map<std::tuple<int, int, int>, Route> representatives;
+  for (StringRef pattern : {"E", "W", "EW", "WE", "EEWW", "EWWE", "WEEW", "WWEE",
                             "WEEE", "EWEE", "EEWE", "EEEW", "EWWW", "WEWW", "WWEW", "WWWE"})
     for (int w = 0; w < g.PresentPerHemi; w += 4)
       for (int e = Hemisphere; e < Hemisphere + g.PresentPerHemi; e += 4)
@@ -135,7 +149,13 @@ std::optional<Route> place(bool optimize) {
             return trial;
           if (!best || key(*trial) < key(*best))
             best = trial;
+          auto k = std::make_tuple(w, e, t);
+          auto found = representatives.find(k);
+          if (found == representatives.end() || key(*trial) < key(found->second))
+            representatives.insert_or_assign(k, *trial);
         }
+  for (const auto &item : representatives)
+    candidates.emplace_back(describeRoute(item.second));
   return best;
 }
 
@@ -303,7 +323,8 @@ int compileTang(ModuleOp module, StringRef literals, StringRef plan, bool optimi
   auto p = ir::Program::read(module);
   if (failed(p) || p->level != ir::Level::Structured)
     return module.emitError("--tang-stream requires verified IR-1"), 1;
-  auto route = place(optimize);
+  Array candidates;
+  auto route = place(optimize, candidates);
   if (!route)
     return module.emitError("no legal SRAM and ingress placement"), 1;
   std::error_code ec;
@@ -313,14 +334,8 @@ int compileTang(ModuleOp module, StringRef literals, StringRef plan, bool optimi
   Object target{{"version", 1}, {"machine", m.sha256}, {"optimized", optimize}};
   if (failed(lower(*p, data.os(), target)))
     return 1;
-  Array home, distance;
-  for (int i = 0; i < Streams; i++) {
-    home.push_back(route->home[i]);
-    distance.push_back(route->distance[i]);
-  }
-  target["stream"] = Object{{"w", route->west}, {"e", route->east},
-      {"row", route->rows}, {"first", route->first}, {"spacing", route->period},
-      {"pressure", route->cost}, {"slice", std::move(home)}, {"age", std::move(distance)}};
+  target["stream"] = describeRoute(*route);
+  target["candidates"] = std::move(candidates);
   llvm::ToolOutputFile meta(plan, ec, llvm::sys::fs::OF_Text);
   if (ec)
     return module.emitError(ec.message()), 1;

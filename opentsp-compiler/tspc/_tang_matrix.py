@@ -13,7 +13,7 @@ def streams(pattern):
         for q in RX[row]:
             if not left:
                 break
-            for period in (1, 2, 4):
+            for period in (1, 2, 4, 8):
                 if period > len(pattern):
                     continue
                 cover = next((i for i in range(period)
@@ -40,7 +40,6 @@ class Pages:
         return self.tables[table]
 
     def deliver(self, stage, channel, dates, bodies, repeat, row='W'):
-        m = target()
         require(len(dates) == len(bodies) and dates, "invalid fetch list")
         gap_cycles = gap(channel, row, False)-gap(self.q, row, True)
         require(gap_cycles > 0, 'upstream instruction feed')
@@ -88,7 +87,7 @@ class Engine:
     def y(self, count):
         return span(self.o, 0, 4, count)
 
-    def schedule(self, name, source, groups, cols, pair=False, transpose=False):
+    def schedule(self, name, source, groups, cols, pair=False, transpose=False, track=False):
         s = Stage(self.enc, name)
         p = self.plan
         data = target()
@@ -119,7 +118,9 @@ class Engine:
             s.mem(q, load, False, data.words-2, f'W:{j}', levels)
         s.repeat(104, first, 'iw.f16 W:0', count, burst)
         abc = first+block-burst+latency('iw')
-        acc = abc+latency('abc')
+        slack = 0 if pair else p.get('acc_delay', 0)
+        require(0 <= slack < block, 'ACC would observe the next product')
+        acc = abc+latency('abc')+slack
         require(abc+pair < first+block, 'a later IWS destroys a live matrix')
         # The two products of a head pair are dispatched on adjacent
         # dates. Activation layout follows the innermost mapped axis.
@@ -138,8 +139,9 @@ class Engine:
             s.mem(q, abc-latency('read')-gap(105, 'W', False)+gap(q, 'W', True),
                   False, 0, f'W:{16+k}', xwalk)
         second = block//2
+        ops = []
         for ix, (q, base) in enumerate(((105, abc), (106, acc))):
-            def events(j):
+            def events(j, q=q, base=base):
                 t = base+j*block
                 if q == 105:
                     block_ops = [(t, 'abc.f16 W:16')]
@@ -148,13 +150,17 @@ class Engine:
                     return block_ops
                 mode = 'accumulate' if j % cols else 'replace'
                 return [(t+z*second, f'acc.f32 E:0, {mode}, {z}') for z in range(1+pair)]
-            self.page(s, q, blocks, cols, pair, block, events, self.tables[ix])
+            ops.append(events)
+            if not track:
+                self.page(s, q, blocks, cols, pair, block, events, self.tables[ix])
+        if track:
+            self.paired_pages(s, blocks, cols, block, ops)
         store = acc+(cols-1)*block+latency('acc')
         if pair:
             stride = [(2, 1, second-1), (groups, 2, cols*block-2*second)]
         else:
             stride = [(groups, 1, cols*block-1)]
-        for k in range(4):
+        for k in range(0 if track else 4):
             q = self.o+k
             t = store+gap(q, 'E', False)-gap(106, 'E', True)
             s.mem(q, t, True, 0, f'E:{k}', stride)
@@ -178,7 +184,7 @@ class Engine:
             width = 1 << (width.bit_length()-1)
         fetched = blocks//width-1
         prefix = blocks-width*fetched
-        phase = 4
+        phase = 4 if pair else self.plan.get('fetch_phase', 4)
         require(stride-phase > m.fetch_latency+1+math.ceil(m.fetch_block/m.fetch_rate),
                 'fetch latency cannot be hidden')
         dates, pages = [], []
@@ -200,3 +206,56 @@ class Engine:
                 pages.append(struct.pack(f'<{len(words)}I', *words))
         cycle = 1 if q == 105 else cols//math.gcd(width, cols)
         pool.deliver(stage, q, dates, pages, cycle)
+
+    def paired_pages(self, stage, blocks, cols, stride, functions):
+        """Drive two interleaved instruction streams with one SRAM reader.
+
+        Every body except the terminal one must leave room for Ifetch.
+        Stagger the refills by half of that period. Subtracting one
+        period swaps which queue goes first, so both tails fit.
+        """
+        m = target()
+        width = (m.fetch_block - 2) // 2
+        require(cols == 8 and blocks % cols == 0 and width == 7, 'interleaved fetch shape')
+        shift = width//2
+        tail = (blocks-1) % width + 1
+        if tail <= shift:
+            if tail+width <= m.fetch_block//2:
+                tail += width
+            else:
+                shift -= width
+        bursts = (blocks-tail)//width
+        half_period = width*stride//2
+        delta = stride//2 - latency('abc') - self.plan.get('acc_delay', 0)
+        phase_a = max(self.plan.get('fetch_phase', 4), 1-delta)
+        phase_b = phase_a+delta
+        dates, pages = [], []
+        for k, q in enumerate((105, 106)):
+            prev = -1
+            begin = 0
+            for i in range(bursts+1):
+                end = blocks if i == bursts else width*(i+1) + k*shift
+                body = [op for j in range(begin, end) for op in functions[k](j)]
+                if i != bursts:
+                    phase = phase_b if k else phase_a
+                    when = body[-1][0]+phase
+                    require(0 < phase and phase+m.fetch_latency+math.ceil(m.fetch_block/m.fetch_rate) < stride,
+                            'interleaved page would arrive late')
+                    body.append((when, 'ifetch W:18'))
+                    dates.append((2*i+(k if shift > 0 else 1-k), when))
+                data, prev = self.enc.encode(q, body, prev)
+                if i == 0:
+                    stage.paged[q] = data
+                else:
+                    require(len(data) <= m.fetch_block, 'interleaved page overfull')
+                    words = data + [0xffffffff]*(m.fetch_block-len(data))
+                    pages.append((2*i+(k if shift > 0 else 1-k), struct.pack(f'<{len(words)}I', *words)))
+                begin = end
+        if not bursts:
+            return
+        times = [t for _, t in sorted(dates)]
+        contents = [v for _, v in sorted(pages)]
+        require(times[1]-times[0] == half_period, 'unbalanced instruction refill')
+        cycle = 2*cols//math.gcd(width, cols)
+        self.tables[0].deliver(stage, 105, times, contents, cycle)
+        stage.fetched.update({105: bursts, 106: bursts})

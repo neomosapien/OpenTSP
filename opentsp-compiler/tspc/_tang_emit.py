@@ -82,6 +82,7 @@ def gap(q, row, write):
     return g
 
 
+@lru_cache(maxsize=None)
 def latency(op):
     value = profile.load(PROFILE).timing(op)
     require(value[1] == 0, 'nonzero skew')

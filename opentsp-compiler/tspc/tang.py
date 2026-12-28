@@ -67,7 +67,8 @@ def _check(config, options):
                                f"Tang needs one static device-resident step; unsupported options {changed}")
 
 
-def compile_onnx(source, *, work_dir, config, tools=None, prefill=None, end_token=None, **options):
+def compile_onnx(source, *, work_dir, config, tools=None, prefill=None, end_token=None,
+                 tune_core=None, trials=512, jobs=1, **options):
     """Emit an image for a Tang board, never a host-interpreted deployment.
 
     The returned path is lowering.json. Its parent is directly loadable.
@@ -109,7 +110,15 @@ def compile_onnx(source, *, work_dir, config, tools=None, prefill=None, end_toke
                     "end token outside vocabulary")
             bundle = root / "image"
             bundle.mkdir()
+            tuning = None
+            if tune_core is not None:
+                from ._tang_tune import search
+
+                tuning = search(graph, tune_core, trials, jobs, root)
+                tuning["core_sha256"] = _digest(tune_core)
             summary = Lower(graph).emit(bundle, end_token)
+            if tuning is not None:
+                summary["tuning"] = tuning
             summary.update(route="tang-stream", profile_sha256=SPEC_SHA, ir=hashes,
                            optimized=config.optimize, end_token=end_token,
                            tools=dict(zip(("import", "opt", "sched"), map(_tool_digest, programs))),
@@ -138,11 +147,14 @@ def main():
     cli.add_argument("--mxm32", action="store_true", required=True,
                      help="accept FP16 operands, block-32 FP32 accumulation, ordered reductions and RSqrt")
     cli.add_argument("--optimize", action=argparse.BooleanOptionalAction, default=True)
+    cli.add_argument("--tune-core", type=Path, help="optional Verilator core for native placement feedback")
+    cli.add_argument("--trials", type=int, default=512, help="maximum distinct placements to simulate")
+    cli.add_argument("-j", "--jobs", type=int, default=1, help="concurrent RTL cost probes")
     args = cli.parse_args()
     config = DeploymentConfig(profile=PROFILE, optimize=args.optimize, approximate_f32_matmul=args.mxm32)
     try:
         result = compile_onnx(args.step, work_dir=args.output, config=config, prefill=args.prefill,
-                              end_token=args.end_token)
+                              end_token=args.end_token, tune_core=args.tune_core, trials=args.trials, jobs=args.jobs)
     except CompilationError as error:
         cli.error(str(error))
     print(f"{result.path}  sha256={result.identity}")

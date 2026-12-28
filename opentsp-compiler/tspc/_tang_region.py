@@ -132,17 +132,38 @@ class Region:
             prev = cur
         return prev
 
-    def across(self, op, x, dtype='f32'):
+    def across(self, op, x, dtype='f32', avoid=()):
         """Reduce each half, combine its first lane with the opposite half, broadcast."""
         part = self.op(f'reduce.{op}.{dtype}', x)
         other = self.arena.take(part.size, part.width, [part])
         self.emit('swap', part, other)
         both = self.op(f'{op}.{dtype}', part, other)
         self.arena.free(part, other)
-        answer = self.arena.take(x.size, x.width, [both])
+        answer = self.arena.take(x.size, x.width, [both, *avoid])
         self.emit('splat', both, answer)
         self.arena.free(both)
         return answer
+
+    def paired_reduce(self, op, pair, rows):
+        """At each level the two input banks become the next two output banks."""
+        a, b = pair
+        while a.size > rows:
+            n = a.size//2
+            outputs = []
+            for j in (0, n):
+                dst = self.arena.take(n, a.width, [a, b, *outputs])
+                outputs.append(self.op(op+'.f32', a.view(j, (n, 1)), b.view(j, (n, 1)), dst=dst))
+            for x in (a, b):
+                if x not in pair:
+                    self.arena.free(x)
+            a, b = outputs
+        final = self.op(op+'.f32', a, b)
+        for x in (a, b):
+            if x not in pair:
+                self.arena.free(x)
+        result = self.across(op, final, avoid=pair)
+        self.arena.free(final)
+        return result
 
     def reduce(self, op, x, rows):
         v = self.fold(op, x, rows)

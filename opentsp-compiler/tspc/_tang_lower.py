@@ -29,7 +29,7 @@ class Lower:
         self.constants = []
         self.layer = 0
         self.layout()
-        self.spills = []
+        self.spills = 0
 
     def layout(self):
         g = self.g
@@ -154,6 +154,13 @@ class Lower:
             if task.kind in ('matrix', 'attention', 'argmax'):
                 hidden = self.env[task.args[0]]
                 require(hidden.width == 2, 'non-f16 contraction source')
+                # A matrix result shared along a DAG edge must survive the
+                # next contraction. Preserve its live aliases before reusing Y.
+                for v, old in list(self.env.items()):
+                    if old.q == self.mx.o and old.width == 4 and self.env[v] == old:
+                        saved = r.duplicate(old)
+                        self.env.update({k: saved for k, val in self.env.items() if val == old})
+                        self.spills += 1
                 where = self.mx.x(hidden.size)
                 if where != hidden:
                     r.duplicate(hidden, dst=where)
@@ -201,7 +208,7 @@ class Lower:
         report = dict(version=1, target='tang138k', profile=self.g.plan['machine'],
                       source=self.g.plan['source'], policy='fp16-mxm32-fp32',
                       placement=self.mx.plan, image=image, stages=self.meta, weights=self.weights,
-                      scalar_tiles=self.arena.peak, cache=self.cache,
+                      matrix_spills=self.spills, peak_temporary_words=self.arena.peak, cache=self.cache,
                       ports={self.g.nodes[k]['name']: self.g.plan['names'][self.g.plan['outputs'].index(v)]
                              for k, v in self.g.updates.items()}, matrices=self.mx.stats,
                       outputs=self.g.plan['names'], positions=self.g.context, vocabulary=self.g.vocab,
