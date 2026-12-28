@@ -2,7 +2,7 @@
 the compiler, the L1 interpreter and the runtime use, read from OpenTSP's own tables (opentsp_tools.profile /
 stations / the reference assembler), so neither the C++ passes nor the Python side carry hand-copied numbers.
 
-One file per profile of opentsp-arch-spec/config (ref, mini) and config/test (the variants). The C++ tools load
+One file per profile of opentsp-arch-spec/config (ref, mini, and tang138k when present) and config/test (the variants). The C++ tools load
 one with --machine; tspc/machine.py loads the same file.
 
 usage (OpenTSP Python packages on PYTHONPATH): gen_machine.py OUTDIR [PROFILE ...]   (default: every profile)
@@ -94,7 +94,10 @@ def main():
     names = sys.argv[2:]
     if not names:
         root = os.path.dirname(profile.load("ref").path)
-        names = ["ref", "mini"] + ["test/" + os.path.basename(f)[:-5] for f in sorted(glob.glob(os.path.join(root, "test", "*.json")))]
+        names = ["ref", "mini"]
+        if os.path.isfile(os.path.join(root, "tang138k.json")):
+            names.append("tang138k")
+        names += ["test/" + os.path.basename(f)[:-5] for f in sorted(glob.glob(os.path.join(root, "test", "*.json")))]
     for n in names:
         try:
             m = describe(n)
