@@ -17,6 +17,7 @@ import compiler_device_image as img
 from compiler_device_paging import paging_case
 from compiler_device_segments import chain as segment_chain
 from compiler_onnx_import_check import model, tensor
+from tspc_layout import native_source_root
 
 
 def lane_graph():
@@ -474,8 +475,9 @@ def main():
     args = p.parse_args()
     asm = os.environ["OTS_ASM"]
     rows = []
+    machines = native_source_root(Path(__file__).resolve().parent) / "compiler/machines"
     for profile in ("ref", "mini"):
-        machine = json.loads((d.BASE / "compiler/machines" / f"{profile}.json").read_text())
+        machine = json.loads((machines / f"{profile}.json").read_text())
         for mode in ("mandatory", "selected"):
             row = dict(id=f"reject/{profile}/{mode}")
             try:

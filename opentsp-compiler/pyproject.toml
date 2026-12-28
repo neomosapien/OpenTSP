@@ -22,7 +22,7 @@ opentsp = "opentsp_adapters.sglang_backend:register_plugin"
 
 [project.optional-dependencies]
 models = ["torch", "safetensors"]
-test = ["transformers==5.19.0"]
+test = ["transformers==5.19.0", "Pillow==12.2.0"]
 
 [tool.setuptools]
 include-package-data = false

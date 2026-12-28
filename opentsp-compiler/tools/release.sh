@@ -437,6 +437,14 @@ if [ "$build_only" -eq 1 ]; then
   exit 0
 fi
 
+# ONNX 1.23.2 uses a different JPEG2000 byte stream without Pillow.
+# Keep its test-only encoder out of the production wheels and build-only path.
+ctest_index=()
+if [ -n "${TSPC_WHEELHOUSE:-}" ]; then
+  ctest_index=(--no-index --find-links "$TSPC_WHEELHOUSE")
+fi
+"$py" -B -s -m pip install "${ctest_index[@]}" --only-binary=:all: 'Pillow==12.2.0'
+
 # Default full mode sources test-env.sh so build-tree test tools share one directory and bundled configurator is importable.
 source "$work/test-env.sh"
 ctest --test-dir "$work/build" --output-on-failure --no-tests=error

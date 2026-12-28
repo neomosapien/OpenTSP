@@ -24,6 +24,13 @@ permitted skips without executing native programs.
 
 ### Native CTest suite
 
+Full release mode installs the test encoder. For a build-only tree, source
+`$WORK_DIR/test-env.sh` and install `Pillow==12.2.0` from the test extra
+before running the suite. The frozen ONNX 1.23.2 JPEG2000 input includes
+the OpenJPEG 2.5.4 encoder comment. An offline wheelhouse for full tests
+must also supply the Pillow wheel. The Tang compiler and board loader do
+not require this test dependency.
+
 ```bash
 ctest --test-dir "$TSPC_CTEST_DIR" --output-on-failure --no-tests=error
 ctest --test-dir "$TSPC_CTEST_DIR" --show-only=json-v1
