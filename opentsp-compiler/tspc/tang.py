@@ -20,8 +20,8 @@ def _digest(path):
         return file_digest(f, "sha256").hexdigest()
 
 
-def _run(args, out=None):
-    proc = subprocess.run(args, stdout=out or subprocess.PIPE, stderr=subprocess.PIPE)
+def _run(args, out=None, *, stdin=None):
+    proc = subprocess.run(args, stdin=stdin, stdout=out or subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode:
         reason = proc.stderr.decode(errors="replace")[-2048:].strip()
         raise CompilationError("UnsupportedSignature", "tang", f"{Path(args[0]).name}: {reason}")
@@ -40,8 +40,11 @@ def _plan(source, folder, programs, optimized):
     with raw.open("wb") as f:
         _run([importer, "--format=onnx", src], f)
     for mode, input_file, output_file in (("semantics", raw, ir0), ("structure", ir0, ir1)):
-        _run([opt, f"--tspc-machine={PROFILE}", "--tsp-" + mode, "--emit-bytecode",
-              input_file, "-o", output_file])
+        # The MLIR parser records its input name in source locations. Read
+        # from a file descriptor to keep the random work path out of the IR.
+        with input_file.open("rb") as f:
+            _run([opt, f"--tspc-machine={PROFILE}", "--tsp-" + mode, "--emit-bytecode",
+                  "-", "-o", output_file], stdin=f)
     literals, plan = folder / "constants", folder / "plan.json"
     args = [sched, f"--machine={PROFILE}", "--tang-stream"]
     if optimized:

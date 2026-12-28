@@ -157,6 +157,15 @@ class TangTarget(unittest.TestCase):
             self.assertEqual(json.loads(manifest)["tuning"]["trials"], 4)
         self.run_image(out, [0, 0], 1, [31], verify_rtl=True)
 
+    def test_reproducible_identity(self):
+        source = model(65).SerializeToString()
+        left = pipeline.compile_onnx(source, work_dir=self.work / "a", config=CONFIG)
+        right = pipeline.compile_onnx(source, work_dir=self.work / "longer" / "b", config=CONFIG)
+        a, b = (json.loads(r.path.read_bytes()) for r in (left, right))
+        self.assertEqual(a["artifacts"], b["artifacts"])
+        self.assertEqual(a["ir"], b["ir"])
+        self.assertEqual(left.identity, right.identity)
+
     def test_different_compute(self):
         out = self.work / "modified"
         graph = model(65, 64)
