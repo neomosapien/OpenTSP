@@ -19,6 +19,7 @@
 #include "tspc/Sched/Place.h"
 #include "tspc/Sched/Sched.h"
 #include "tspc/Sched/Images.h"
+#include "tspc/Sched/Tang.h"
 #include "tspc/Tile/TileDialect.h"
 #include "tspc/Tile/TileOps.h"
 
@@ -182,6 +183,8 @@ static json::Object vectorABI(mlir::DictionaryAttr layout) {
   return result;
 }
 
+static cl::opt<bool> tangStream("tang-stream", cl::desc("lower IR-1 for the two-superlane DMA target"));
+static cl::opt<bool> tangOptimize("tang-optimize", cl::desc("search ingress routing and matrix placement"));
 static cl::opt<std::string> input(cl::Positional, cl::desc("<L1 module>"), cl::init("-"));
 static cl::opt<std::string> output("o", cl::desc("output program (.ots)"));
 static cl::opt<std::string> manifestPath("manifest", cl::desc("output manifest (JSON)"));
@@ -1889,7 +1892,11 @@ int main(int argc, char **argv) {
            << ts::machine().planesPerHemisphere << ")\n";
     return 1;
   }
-  if (ts::machine().slicesPerHemisphere < 16) {
+  if ((tangOptimize && !tangStream) || (tangStream && (systemMode || costOnly || unpaged))) {
+    errs() << "tspc-sched: conflicting streaming target options\n";
+    return 1;
+  }
+  if (!tangStream && ts::machine().slicesPerHemisphere < 16) {
     errs() << "tspc-sched: profile " << ts::machine().profile
            << " is below supported floor (requires slices_per_hemisphere >= 16, got "
            << ts::machine().slicesPerHemisphere << ")\n";
@@ -1950,6 +1957,8 @@ int main(int argc, char **argv) {
     errs() << "tspc-sched: lowered module and scheduler machine description digest mismatch\n";
     return 1;
   }
+  if (tangStream)
+    return ts::compileTang(*module, output, manifestPath, tangOptimize);
   std::optional<tspc::ir::Program> program;
   if ((*module)->hasAttr("tsp.program")) {
     auto read = tspc::ir::Program::read(*module);

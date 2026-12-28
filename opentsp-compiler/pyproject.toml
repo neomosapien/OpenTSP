@@ -13,6 +13,7 @@ requires-python = ">=3.11,<3.15"
 dependencies = ["numpy", "onnx>=1.23.2,<2", "opentsp-tools==0.1.0"]
 
 [project.scripts]
+tspc-tang = "tspc.tang:main"
 tspc-plan = "tspc.plan_cli:main"
 tspc-readiness = "tspc.readiness:main"
 

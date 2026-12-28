@@ -2143,6 +2143,12 @@ def compile_onnx(
     element_capacity=None,
     string_capacity=None,
 ):
+    if config.profile == "tang138k" and config.route == "auto":
+        from .tang import compile_onnx as emit_board
+
+        return emit_board(source, work_dir=work_dir, config=config, tools=tools,
+                          input_shapes=input_shapes, sequence_capacity=sequence_capacity,
+                          element_capacity=element_capacity, string_capacity=string_capacity)
     if tools is None:
         tools = _tools(config)
     _target(config)
