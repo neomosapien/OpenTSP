@@ -997,9 +997,23 @@ def _slot_homes(manifest, direction, count):
 
     if "launches" in manifest:
         key = ("arg_indices", "args") if direction == "inputs" else ("result_indices", "results")
+        # A demand-loaded launch can reuse an input home in a later
+        # image. Bind these streams by absolute image ordinal. Earlier
+        # streams with input-only entry frames use the launch ordinal.
+        by_image = any(launch.get("demand_args") for launch in manifest["launches"])
+        offset = 0
         for i, launch in enumerate(manifest["launches"]):
-            for index, entry in zip(launch[key[0]], launch[key[1]], strict=True):
-                add(index, i, entry)
+            frames = launch.get("images", ())
+            span = max(1, len(frames))
+            if direction == "inputs" and launch.get("demand_args"):
+                for j, frame in enumerate(frames):
+                    for arg in frame["args"]:
+                        add(launch["arg_indices"][arg["index"]], offset + j, arg)
+            else:
+                where = offset + (span - 1 if direction == "outputs" else 0) if by_image else i
+                for index, entry in zip(launch[key[0]], launch[key[1]], strict=True):
+                    add(index, where, entry)
+            offset += span
     elif direction == "outputs":
         for index, entry in enumerate(manifest["results"]):
             add(index, entry.get("chip", 0), entry)

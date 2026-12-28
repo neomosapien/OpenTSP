@@ -325,14 +325,15 @@ class Static:
                         device.replace_objects([launch_imgs[0]])
                         self._current_image = (idx, 0)
                         loads, load_bytes = loads + 1, load_bytes + len(launch_imgs[0])
-                    for local_i, (global_i, l_arg) in enumerate(
-                        zip(launch["arg_indices"], launch["args"], strict=True)
-                    ):
-                        if l_arg["index"] != local_i:
-                            raise RuntimeError("launch arg index mismatch")
-                        self._write_vec(0, l_arg["home"], arg_vectors[global_i])
-                    for f_idx, (frame_img, uploads) in enumerate(
-                        zip(launch_imgs, transfers, strict=True)
+                    if not launch.get("demand_args"):
+                        for local_i, (global_i, l_arg) in enumerate(
+                            zip(launch["arg_indices"], launch["args"], strict=True)
+                        ):
+                            if l_arg["index"] != local_i:
+                                raise RuntimeError("launch arg index mismatch")
+                            self._write_vec(0, l_arg["home"], arg_vectors[global_i])
+                    for f_idx, (frame_img, uploads, frame) in enumerate(
+                        zip(launch_imgs, transfers, launch["images"], strict=True)
                     ):
                         if f_idx > 0:
                             device.replace_objects([frame_img])
@@ -341,6 +342,10 @@ class Static:
                         for slot, addr, payload in uploads:
                             device.write_words(0, slot, addr, payload)
                             load_bytes += len(payload)
+                        if launch.get("demand_args"):
+                            for arg in frame["args"]:
+                                source = launch["arg_indices"][arg["index"]]
+                                self._write_vec(0, arg["home"], arg_vectors[source])
                         if idx == 0 and f_idx == 0 and step_hook is not None:
                             step_hook("input0")
                         end = device.run(max_cycles=limit)

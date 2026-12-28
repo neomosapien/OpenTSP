@@ -583,6 +583,54 @@ SmallVector<int64_t> computeDemandContinuationOrder(Block &body, int64_t sramWor
   if (int64_t(dfsOrder.size()) != n)
     return {};
   int64_t dfsPeak = measurePeak(dfsOrder);
+  // Multiple results may share long-lived branches. If even the best
+  // order reaches the value bank capacity, try pulling ready
+  // consumers forward to release the last use of a shared intermediate.
+  const auto &g = sched::geometry();
+  if (std::min(dfsPeak, origPeak) >= 2LL * g.Quads * (g.TextBase - g.ValueBase)) {
+    // Each operation is enqueued at most once for readiness and once
+    // per predecessor on its transition to a single remaining use.
+    std::vector<SmallVector<int64_t, 4>> users(static_cast<size_t>(n));
+    std::vector<int64_t> pending(size_t(n), 0), uses(size_t(n), 0);
+    std::vector<uint8_t> external(size_t(n), 0);
+    for (int64_t i = 0; i < n; ++i) {
+      pending[i] = preds[i].size();
+      external[i] = llvm::any_of(ops[i]->getOperands(), [&](Value v) { return !prodOp.count(v); });
+      for (int64_t p : preds[i]) {
+        users[p].push_back(i);
+        ++uses[p];
+      }
+    }
+    for (int64_t r : retProds)
+      ++uses[r];
+
+    SmallVector<int64_t> order, ready;
+    order.reserve(size_t(n));
+    std::fill(visited.begin(), visited.end(), 0);
+    for (int64_t root : dfsOrder) {
+      ready.push_back(root);
+      while (!ready.empty()) {
+        int64_t v = ready.pop_back_val();
+        if (visited[v])
+          continue;
+        // Only the original DFS walk may bring in fresh arguments.
+        if (v != root && (external[v] || !llvm::any_of(preds[v], [&](int64_t p) { return uses[p] == 1; })))
+          continue;
+        visited[v] = 1;
+        order.push_back(v);
+        for (int64_t p : preds[v])
+          if (--uses[p] == 1)
+            for (int64_t u : users[p])
+              if (!pending[u] && !visited[u])
+                ready.push_back(u);
+        for (int64_t u : users[v])
+          if (--pending[u] == 0)
+            ready.push_back(u);
+      }
+    }
+    if (int64_t(order.size()) == n && measurePeak(order) < std::min(origPeak, dfsPeak))
+      return order;
+  }
   if (dfsPeak >= origPeak)
     return {};
   return dfsOrder;
@@ -609,6 +657,13 @@ bool endsFree(const sched::ImageWalk &walk, int64_t before, int64_t begin, const
   return walk.place(begin, walk.size(), live, scheduler, next) && scheduler.prog.insns.empty();
 }
 
+int64_t imageTarget(int64_t limit, bool demandArgs) {
+  if (limit)
+    return limit;
+  int64_t units = sched::machine().iqUnits;
+  return demandArgs ? std::clamp<int64_t>(2 * units, 1, 512) : std::max<int64_t>(1, units);
+}
+
 // Dispatch is static. Every continuation starts with a clean timing
 // ledger and exactly the predecessor's surviving SRAM words. Placement
 // failure shrinks a candidate interval without duplicating instructions.
@@ -627,9 +682,7 @@ FailureOr<DictionaryAttr> partitionImages(ModuleOp module, int64_t revision, int
   sched::Retained live;
   SmallVector<Attribute> images;
   int64_t pages = 0, begin = 0;
-  int64_t target = limit ? limit
-                         : (demandArgs ? std::min<int64_t>(512, std::max<int64_t>(1, 2LL * sched::machine().iqUnits))
-                                       : std::max<int64_t>(1, sched::machine().iqUnits));
+  int64_t target = imageTarget(limit, demandArgs);
   int64_t bound = grow ? std::max(target, imageBound(walk)) : target;
   // An image that had to be shorter lowers the bound for the next one; later images grow back towards the first
   // bound, so that one dense stretch does not cut the rest of the program into short images.
@@ -862,8 +915,6 @@ FailureOr<DictionaryAttr> scheduleStream(ModuleOp module, int64_t revision, cons
       break;
     }
   }
-  if (needsDemandContinuations)
-    return partitionImages(module, revision, opts.imageLimit, policy, /*quietOnFail=*/false, /*demandArgs=*/true);
 
   Builder b(module);
   SmallVector<Attribute> launches;
@@ -976,7 +1027,7 @@ FailureOr<DictionaryAttr> scheduleStream(ModuleOp module, int64_t revision, cons
   };
 
   bool retryDemand = false;
-  auto fallbackRange = [&](auto &self, int64_t lo, int64_t hi) -> LogicalResult {
+  auto fallbackRange = [&](auto &self, int64_t lo, int64_t hi, int64_t demandLimit) -> LogicalResult {
     SliceRange sr;
     sr.lo = lo;
     sr.hi = hi;
@@ -984,26 +1035,72 @@ FailureOr<DictionaryAttr> scheduleStream(ModuleOp module, int64_t revision, cons
     for (int64_t r = lo; r < hi; ++r)
       sr.resIdx.push_back(r);
     fc.query(sr.resIdx, sr.argIdx, sr.opIdx, sr.sliceBytes);
-    if (hi - lo > 1 && (sr.sliceBytes > targetSliceBytes || int64_t(sr.opIdx.size()) > maxSliceOps)) {
-      int64_t mid = lo + (hi - lo) / 2;
-      if (failed(self(self, lo, mid)) || failed(self(self, mid, hi)))
-        return failure();
-      return success();
+    bool oversized = sr.sliceBytes > targetSliceBytes || int64_t(sr.opIdx.size()) > maxSliceOps;
+    if (demandLimit || hi - lo == 1 || !oversized) {
+      auto sliceMod = buildStreamSliceModule(fc.module, sr.argIdx, sr.opIdx, sr.resIdx, fc.ops);
+      SliceResult res;
+      if (demandLimit) {
+        auto leafPolicy = policy;
+        leafPolicy.chain = false;
+        if (!sr.opIdx.empty()) {
+          auto part = partitionImages(*sliceMod, revision, demandLimit, leafPolicy, /*quietOnFail=*/true,
+                                      /*demandArgs=*/true);
+          if (succeeded(part)) {
+            res.partitioned = true;
+            res.partitionedRec = *part;
+            return appendFreeze(*sliceMod, sr, res);
+          }
+        }
+        if (hi - lo == 1 || sr.opIdx.empty())
+          return module.emitError("PlanningUnresolved: cannot schedule closed output slice at output ") << lo;
+      } else {
+        solveLeaf(*sliceMod, sr, res);
+        if (res.ok)
+          return appendFreeze(*sliceMod, sr, res);
+        if (hi - lo == 1) {
+          retryDemand = true;
+          return failure();
+        }
+      }
     }
-    OwningOpRef<ModuleOp> sliceMod = buildStreamSliceModule(fc.module, sr.argIdx, sr.opIdx, sr.resIdx, fc.ops);
-    SliceResult res;
-    solveLeaf(*sliceMod, sr, res);
-    if (res.ok)
-      return appendFreeze(*sliceMod, sr, res);
-    if (hi - lo > 1) {
-      int64_t mid = lo + (hi - lo) / 2;
-      if (failed(self(self, lo, mid)) || failed(self(self, mid, hi)))
-        return failure();
-      return success();
-    }
-    retryDemand = true;
-    return failure();
+    int64_t mid = lo + (hi - lo) / 2;
+    if (failed(self(self, lo, mid, demandLimit)))
+      return failure();
+    return self(self, mid, hi, demandLimit);
   };
+
+  auto finishStream = [&](int64_t limit) {
+    NamedAttrList top;
+    top.set("format", b.getStringAttr("stream"));
+    if (limit)
+      top.set("image_limit", b.getI64IntegerAttr(limit));
+    top.set("launches", b.getArrayAttr(launches));
+    top.set("pages", b.getI64IntegerAttr(totalPages));
+    top.set("revision", b.getI64IntegerAttr(revision));
+    return b.getDictionaryAttr(top);
+  };
+
+  // A demand-loaded sequence holds all public results until its last
+  // image. If the whole sequence cannot place, bisect the pure output
+  // cones as for ordinary streams. Keep each sequence's own argument
+  // mapping, fetching inputs only at first use. Discard any partial
+  // stream before retrying the complete set of outputs.
+  auto demandStream = [&]() -> FailureOr<DictionaryAttr> {
+    auto whole = partitionImages(module, revision, opts.imageLimit, policy, /*quietOnFail=*/numResults > 1,
+                                 /*demandArgs=*/true);
+    if (succeeded(whole) || numResults == 1)
+      return whole;
+    launches.clear();
+    totalPages = 0;
+    const int64_t limit = imageTarget(opts.imageLimit, /*demandArgs=*/true);
+    int64_t mid = numResults / 2;
+    if (failed(fallbackRange(fallbackRange, 0, mid, limit)) ||
+        failed(fallbackRange(fallbackRange, mid, numResults, limit)))
+      return failure();
+    return finishStream(limit);
+  };
+  if (needsDemandContinuations)
+    return demandStream();
 
   // Start with balanced initial chunks sized at 80% of slice limits so shared
   // preambles (e.g. scalar broadcasts) do not force immediate halving per chunk.
@@ -1043,34 +1140,17 @@ FailureOr<DictionaryAttr> scheduleStream(ModuleOp module, int64_t revision, cons
           return failure();
       } else if (sr.hi - sr.lo > 1) {
         int64_t mid = sr.lo + (sr.hi - sr.lo) / 2;
-        if (failed(fallbackRange(fallbackRange, sr.lo, mid)) || failed(fallbackRange(fallbackRange, mid, sr.hi))) {
-          if (retryDemand) {
-            auto dem = partitionImages(module, revision, opts.imageLimit, policy, /*quietOnFail=*/true,
-                                       /*demandArgs=*/true);
-            if (succeeded(dem))
-              return dem;
-            return module.emitError("PlanningUnresolved: cannot schedule closed output slice at output ") << sr.lo;
-          }
+        if (failed(fallbackRange(fallbackRange, sr.lo, mid, 0)) || failed(fallbackRange(fallbackRange, mid, sr.hi, 0))) {
+          if (retryDemand)
+            return demandStream();
           return failure();
         }
       } else {
-        auto dem = partitionImages(module, revision, opts.imageLimit, policy, /*quietOnFail=*/true,
-                                   /*demandArgs=*/true);
-        if (succeeded(dem))
-          return dem;
-        return module.emitError("PlanningUnresolved: cannot schedule closed output slice at output ") << sr.lo;
+        return demandStream();
       }
     }
   }
-
-  NamedAttrList top;
-  top.set("format", b.getStringAttr("stream"));
-  if (opts.imageLimit > 0)
-    top.set("image_limit", b.getI64IntegerAttr(opts.imageLimit));
-  top.set("launches", b.getArrayAttr(launches));
-  top.set("pages", b.getI64IntegerAttr(totalPages));
-  top.set("revision", b.getI64IntegerAttr(revision));
-  return b.getDictionaryAttr(top);
+  return finishStream(opts.imageLimit);
 }
 
 FailureOr<DictionaryAttr> scheduleSystem(ModuleOp module, DictionaryAttr layout, int64_t revision,
@@ -1943,9 +2023,7 @@ LogicalResult verifyPartitionedImages(ModuleOp module, DictionaryAttr actual, in
   sched::ImageWalk walk(module, fn.front(), demandArgs, opOrder, policy);
   if (walk.size() == 0)
     return module.emitError("inconsistent schedule images");
-  int64_t target = limit ? limit
-                         : (demandArgs ? std::min<int64_t>(512, std::max<int64_t>(1, 2LL * sched::machine().iqUnits))
-                                       : std::max<int64_t>(1, sched::machine().iqUnits));
+  int64_t target = imageTarget(limit, demandArgs);
   int64_t expectedBegin = 0, sumPages = 0;
   ArrayAttr prevLiveOut = b.getArrayAttr({});
   std::vector<sched::Retained> liveIns(n);

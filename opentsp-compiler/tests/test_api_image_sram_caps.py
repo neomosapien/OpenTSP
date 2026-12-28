@@ -132,8 +132,8 @@ class TestPublicApiCaps(unittest.TestCase):
                     config=DeploymentConfig(profile="mini", sram_words=1, image_limit=1),
                 )
 
-    def test_03_compile_onnx_nested_stream_both_profiles_and_modes(self):
-        for profile in ("mini", "ref"):
+    def test_03_compile_onnx_nested_stream_standard_profiles_and_modes(self):
+        for profile in ("mini", "ref", "tang138k"):
             lanes = machine.load(profile).vlanes
             m = _five_add_sub_i32(lanes)
             for optimize in (False, True):
@@ -172,7 +172,7 @@ class TestPublicApiCaps(unittest.TestCase):
                                 self.assertEqual(out.outputs[name].tobytes(), exp.tobytes())
 
     def test_04_compile_onnx_mixed_and_image_sequence_and_flat(self):
-        for profile in ("mini", "ref"):
+        for profile in ("mini", "ref", "tang138k"):
             lanes = machine.load(profile).vlanes
             cfg = DeploymentConfig(profile=profile, image_limit=1, sram_words=4)
             drv = ISSDriver(profile, 1)
@@ -257,6 +257,50 @@ class TestPublicApiCaps(unittest.TestCase):
                     with self.assertRaises(AdmissionError) as caught:
                         deployment.admit(p, expected_identity=sha256(payload).hexdigest(), driver=drv)
                     self.assertIn(expected, str(caught.exception))
+
+
+    def test_06_demand_loaded_stream_reuses_local_homes_across_images(self):
+        target = machine.load("tang138k")
+        # One more i32 vector than all four-slice homes below paged text.
+        homes = 2 * (target.slices_per_hemisphere // 4) * (target.words - target.words // 8)
+        size = (homes + 1) * target.vlanes
+        model = _make_model(
+            [h.make_node("ReduceSum", ["x"], ["r"], keepdims=0), h.make_node("Add", ["y", "r"], ["z"])],
+            [h.make_tensor_value_info(k, T.INT32, [size]) for k in ("x", "y")],
+            [h.make_tensor_value_info("z", T.INT32, [size])],
+        )
+        for optimize, cap in ((False, None), (True, 64)):
+            with self.subTest(optimize=optimize), tempfile.TemporaryDirectory() as folder:
+                cfg = DeploymentConfig(profile=target.profile, optimize=optimize, image_limit=cap)
+                compiled = compile_onnx(model, work_dir=folder, config=cfg)
+                doc = json.loads(compiled.path.read_text())
+                streams = doc["native_manifest"]["launches"]
+                self.assertGreater(len(streams), 1)
+                for launch in streams:
+                    self.assertIs(launch["demand_args"], True)
+                    self.assertEqual(launch["args"], [])
+                    inputs = [a["index"] for image in launch["images"] for a in image["args"]]
+                    self.assertEqual(sorted(inputs), list(range(len(launch["arg_indices"]))))
+                    if cap is not None:
+                        self.assertEqual(launch["image_limit"], cap)
+                driver = ISSDriver(target.profile, 1)
+                with deployment.load(compiled, driver=driver) as handle:
+                    for i in (-3, 5):
+                        x = np.arange(size, dtype=np.int32) % 7 + i
+                        y = (np.arange(size, dtype=np.int32) - 100) * i
+                        out = handle.invoke({"x": x, "y": y})
+                        self.assertEqual(out.cycles, doc["cycles"])
+                        np.testing.assert_array_equal(out.outputs["z"], y + x.sum(dtype=np.int32))
+
+                # A duplicated global index must not silently replace another input.
+                indices = streams[-1]["arg_indices"]
+                indices[0] = indices[-1]
+                doc["provenance"]["build"] = build_seal(doc)
+                payload = canonical(doc)
+                path = Path(folder) / "duplicated-input.json"
+                path.write_bytes(payload)
+                with self.assertRaisesRegex(AdmissionError, "invalid demand-loaded stream launch"):
+                    deployment.admit(path, expected_identity=sha256(payload).hexdigest(), driver=driver)
 
 
 if __name__ == "__main__":

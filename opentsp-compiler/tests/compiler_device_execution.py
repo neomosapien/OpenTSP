@@ -369,8 +369,17 @@ def execute(profile, elf, manifest, inputs, reference, required_status=None, cod
         for launch, launch_elf in zip(manifest["launches"], elf, strict=True):
             chip = iss.Machine(profile)
             arg_indices = launch["arg_indices"]
-            assert len(launch["args"]) == len(arg_indices)
-            if launch.get("format") == "opentsp.image-sequence.v1":
+            if launch.get("demand_args"):
+                assert launch.get("format") == "opentsp.image-sequence.v1" and launch["args"] == []
+                local = [arg_vectors[g] for g in arg_indices]
+                loaded = [arg for frame in launch["images"] for arg in frame["args"]]
+                assert sorted(a["index"] for a in loaded) == list(range(len(local)))
+                assert all(len(a["home"]["slices"]) == local[a["index"]].itemsize for a in loaded)
+                host_input_bytes += sum(arg_logical_bytes[g] for g in arg_indices)
+                outcomes = chip.run_images(launch_elf, launch, arg_vectors=local)
+                assert all(int(o[1] if isinstance(o, tuple) else o) > 0 for o in outcomes)
+                durations.append(sum(int(o[1] if isinstance(o, tuple) else o) for o in outcomes))
+            elif launch.get("format") == "opentsp.image-sequence.v1":
                 transfers = iss.image_transfers(launch, profile, len(launch_elf))
                 for local_i, (global_i, l_arg) in enumerate(zip(arg_indices, launch["args"], strict=True)):
                     home = l_arg["home"]

@@ -52,10 +52,22 @@ machine-preserving actions:
    `PlanningUnresolved`.
 6. **Output-sliced pure streaming (`launches` / `opentsp.stream-sequence.v1`)**:
    for effect-free programs whose inputs exceed chip physical SRAM (or cannot fit
-   via image replacement), `scheduleStream` partitions outputs into closed backward
-   cones (`FastCone` / `buildStreamSliceModule`) bounded by usable data SRAM and
-   instruction queue units (`iqUnits`), emitting independent launch schedules
-   assembled and executed sequentially by `tspc-sched` (`emitStream`).
+   via image replacement), `scheduleStream` groups public results with the
+   operations and inputs needed to compute them. These closed backward
+   cones can overlap. Each launch computes its own shared intermediates.
+   When a single sequence cannot keep all the results in SRAM, the
+   scheduler can split the result range and place a separate continuation
+   sequence in each launch. The runtime loads each launch's public inputs,
+   runs the sequence on the device, and reads its final results.
+
+   A sequence with `demand_args=true` has an empty entry `args` list.
+   Each image names the input vectors it first uses. In a stream launch
+   those indices are local and `arg_indices` maps them to the original
+   signature. Admission checks exact coverage, the image limit, and the
+   live SRAM words across images. Port bindings for such streams use
+   absolute image ordinals so images can reuse released input addresses.
+   The existing launch ordinals still apply to streams with all arguments
+   available at entry. This partitioning applies only to pure operations.
 
 ## Recovery ladder and mandatory progress
 

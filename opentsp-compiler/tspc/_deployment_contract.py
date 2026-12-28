@@ -671,7 +671,20 @@ def _validate_native(doc, c, target):
                 and bool(launch["op_indices"]),
                 "invalid stream launch metadata",
             )
-            for local_i, (idx, arg) in enumerate(zip(launch["arg_indices"], launch["args"], strict=True)):
+            args = launch["args"]
+            if launch.get("demand_args"):
+                require(
+                    launch["demand_args"] is True
+                    and launch.get("format") == "opentsp.image-sequence.v1"
+                    and args == []
+                    and isinstance(launch.get("images"), list)
+                    and len(set(launch["arg_indices"])) == len(launch["arg_indices"]),
+                    "invalid demand-loaded stream launch",
+                )
+                args = [arg for frame in launch["images"] for arg in frame["args"]]
+                require(len(args) == len(launch["arg_indices"]), "incomplete stream arguments")
+                args.sort(key=lambda arg: arg["index"])
+            for local_i, (idx, arg) in enumerate(zip(launch["arg_indices"], args, strict=True)):
                 require(
                     type(idx) is int
                     and 0 <= idx < exp_args
@@ -692,7 +705,6 @@ def _validate_native(doc, c, target):
             if launch.get("format") == "opentsp.image-sequence.v1":
                 require(
                     stream_limit is not None
-                    and not launch.get("demand_args")
                     and type(launch.get("image_limit")) is int
                     and launch.get("image_limit") == stream_limit
                     and launch.get("machine") == {"profile": c.profile, "sha256": target.sha256}
