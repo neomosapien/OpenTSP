@@ -684,6 +684,14 @@ FailureOr<DictionaryAttr> partitionImages(ModuleOp module, int64_t revision, int
         break;
       }
       if (length == 1) {
+        // Chaining changes the retained placement across images. A bank
+        // can fill even at a single operation. Restart at the first image
+        // with the mandatory policy, preserving every caller-supplied cap.
+        if (demandArgs && policy.chain) {
+          auto unchained = policy;
+          unchained.chain = false;
+          return partitionImages(module, revision, limit, unchained, quietOnFail, demandArgs);
+        }
         if (quietOnFail)
           return failure();
         if (policy.sramWords > 0 || policy.wide)
