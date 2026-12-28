@@ -7,7 +7,7 @@
 
 OpenTSP is an open-source initiative to build and explore architectures inspired by the Tensor Streaming Processor (TSP). We’re building a workflow that connects formal modeling, fast software simulation, and rapid FPGA prototyping so more people can experiment with how machine-learning accelerators work.
 
-Our goal is to make accelerator architecture something anyone can test, challenge, and improve. An executable model gives architects and RTL designers a shared reference for how the machine should behave. Cycle-aware simulation lets compiler developers run real workloads and see where a schedule leaves compute idle. FPGA prototypes will let us test those ideas on hardware and use what we learn to improve the architecture.
+Our goal is to make accelerator architecture something anyone can test, challenge, and improve. An executable model gives architects and RTL designers a shared reference for how the machine should behave. Cycle-aware simulation lets compiler developers run real workloads and see where a schedule leaves compute idle. FPGA prototypes let us test those ideas on hardware and use what we learn to improve the architecture.
 
 ## Project roadmap
 
@@ -20,7 +20,7 @@ Version 0.1 gives you an executable architecture, tools to program it, and a fas
 | [Software toolchain](opentsp-sw-toolchain/README.md) | Assembler, ELF objects, Safetensors weights, multi-chip manifests, and Schedule Explorer | Develop a compiler for mapping models to scheduled TSP programs, a debugger for tracing incorrect results, and a profiler for finding underused resources. Explore domain-specific languages (DSLs) for streaming computation and scheduling. |
 | [Software simulation](opentsp-iss/README.md) | Cycle-aware Rust instruction-set simulator with diagnostics, traces, and activity reports | Improve simulation throughput to let developers iterate on larger workloads and more architecture variants. |
 | [Inference-engine integration](opentsp-vllm/README.md) | A working vLLM bridge with TinyStories on one simulated chip and GPT-2 small on four | Explore how runtime batching, KV-cache allocation, and prefix reuse can work with statically scheduled multi-chip pipelines. |
-| FPGA prototyping | Sail reference model and conformance vectors for checking RTL behavior | OpenTSP FPGA RTL will be released soon. Use rapid prototyping to compare the hardware with the model. |
+| [FPGA prototyping](docs/fpga-prototype.md) | Two-superlane RTL subset, TinyStories-8M program and [Tang Mega 138K Pro build guide](docs/fpga-prototype-board.md) | Extend instruction coverage and compare the implementation with the architecture's conformance vectors. |
 
 ## Architecture inspiration
 

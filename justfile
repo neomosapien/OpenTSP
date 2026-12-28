@@ -20,6 +20,35 @@ test: check-docs check-freeze lint perf-model
     {{just_executable()}} --justfile {{justfile()}} iss-replay-test
     cargo test --release -p tsp-iss --features phases --test phase_report
 
+# The FPGA prototype's TinyStories program on the simulated tang138k chip, with random weights: bit-exact against the NumPy
+# model, with fault controls (docs/fpga-prototype.md).
+fpga-program:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source "${OPENTSP_TOOLCHAIN:-$HOME/.local/opt/opentsp-toolchain}/env.sh"
+    cargo build --release -q -p tang-sim
+    python3 opentsp-fpga/tests/test_program.py
+
+# The FPGA prototype's RTL in Verilator: the arithmetic units against tsp-numerics, the queue generators, random programs, and the whole model on the
+# core and on the board's logic, against the simulator, with fault controls (docs/fpga-prototype.md).
+fpga-rtl:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source "${OPENTSP_TOOLCHAIN:-$HOME/.local/opt/opentsp-toolchain}/env.sh"
+    cargo build --release -q -p tang-sim
+    work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+    python3 opentsp-fpga/tests/test_jtag.py
+    bash opentsp-fpga/sim/paths.sh "$work/paths"
+    bash opentsp-fpga/sim/units.sh "$work"
+    GOWIN=1 bash opentsp-fpga/sim/units.sh "$work/gowin" 200000 7
+    python3 opentsp-fpga/tests/test_rtl.py
+    for kind in core cells board top; do bash opentsp-fpga/sim/build.sh "$work/sim" "$kind"; done
+    export TANG_RTL_BUILD=$work/sim
+    python3 opentsp-fpga/tests/test_stream.py
+    python3 opentsp-fpga/tests/test_corners.py
+    python3 opentsp-fpga/tests/test_random.py
+    python3 opentsp-fpga/tests/test_board.py
+
 # The code-quality gate: rustfmt, clippy (warnings denied), pyflakes, shell syntax (tools/lint.sh).
 lint:
     bash tools/lint.sh
