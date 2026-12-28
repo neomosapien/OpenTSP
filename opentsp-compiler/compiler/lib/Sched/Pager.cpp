@@ -172,7 +172,6 @@ std::vector<long> arrive(std::pair<long, int> &state, long ready, int n, int rat
   return out;
 }
 
-long readyOf(long t) { return t + machine().time("ifetch").second + 1 + machine().fetchLatency; }
 int bankOf(int addr) { return (addr >> geometry().BankBit) & 1; }
 } // namespace
 
@@ -430,7 +429,11 @@ public:
              std::vector<long> &out, bool eager) {
     const int n = table.back().end, B = machine().fetchBlock, iqUnits = machine().iqUnits;
     const int rate = machine().fetchRate;
-    const long delay = readyOf(0);
+    const int depth = machine().fetchStagingDepth;
+    const bool local = q <= LastMem && !st.streamFetch.count(q);
+    const long skew = machine().time(local ? "ifetchm" : "ifetch").second;
+    const long delay = skew + 1 + machine().fetchLatency;
+    std::vector<long> drained(std::min(m, depth));
     std::vector<int> cycles, ends;
     cycles.reserve(table.size());
     ends.reserve(table.size());
@@ -477,6 +480,12 @@ public:
         return fail(qn + ": no free host word for stream text in chip SRAM");
       }
       long floor = out.empty() ? 0 : out.back() + 2;
+      // IQ space and payload staging are independent. Both capture
+      // edges require a free FIFO entry (OTS-E-IQ-003). Wait until
+      // the oldest payload has drained, including its padding units.
+      // The two-cycle separation excludes an intervening capture.
+      if (j >= depth)
+        floor = std::max(floor, drained[j % depth] + 1 - skew);
       // On a rescheduled queue a burst can require several fetches before
       // the next reserved hole. Prefer the last slot one base period early.
       // Keep the ordinary latest deadline when no early slot fits the IQ.
@@ -508,6 +517,7 @@ public:
                     std::to_string(floor) + ".." + std::to_string(start) + " (latest arrival " + std::to_string(a) +
                     "): the queue dispatches there or no stream pair, slice or R path is free");
       auto arr = arrive(state, t + delay, B, rate);
+      drained[j % depth] = arr.back();
       for (int i = 0; i < hi - lo; ++i) {
         int idx = std::lower_bound(cycles.begin(), cycles.end(), arr[i]) - cycles.begin();
         int popped = idx ? table[idx - 1].end : 0;

@@ -76,7 +76,7 @@ struct Machine {
   int superlanes = 0, vlanes = 0, streams = 0, slicesPerHemisphere = 0, positions = 0;
   int words = 0, bankBit = 0, addrBits = 0;
   int mxmRows = 0, f16Rows = 0, planesPerHemisphere = 0, accDepth = 0, fp8Rate = 1, abcOccupancyF16 = 1;
-  int iqUnits = 0, fetchBlock = 0, fetchRate = 0, fetchLatency = 0, nopMax = 0;
+  int iqUnits = 0, fetchBlock = 0, fetchRate = 0, fetchLatency = 0, fetchStagingDepth = 0, nopMax = 0;
   int links = 0, linkLatencyMin = 0, linkLatencyMax = 0, cyclesPerVector = 0, rxDepth = 0;
   int sxmMapReady = 0;
   std::vector<std::string> extensions;

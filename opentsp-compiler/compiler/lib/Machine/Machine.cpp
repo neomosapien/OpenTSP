@@ -169,6 +169,8 @@ bool tspc::sched::loadMachine(llvm::StringRef path, std::string &error) {
   m.fetchBlock = geti(*o, "fetch_block");
   m.fetchRate = geti(*o, "fetch_rate");
   m.fetchLatency = geti(*o, "fetch_latency");
+  if (auto *icu = o->getObject("icu"))
+    m.fetchStagingDepth = geti(*icu, "fetch_staging_depth");
   m.nopMax = geti(*o, "nop_max");
   m.sxmMapReady = geti(*o, "sxm_map_ready");
   m.abcOccupancyF16 = geti(*o, "abc_occupancy_f16", 1);
@@ -233,7 +235,7 @@ bool tspc::sched::loadMachine(llvm::StringRef path, std::string &error) {
     return false;
   }
   if (m.fetchBlock <= 0 || int64_t(m.fetchBlock) * 4 > 2LL * m.vlanes || m.iqUnits <= 0 || m.fetchRate <= 0 ||
-      m.fetchLatency < 0) {
+      m.fetchLatency < 0 || m.fetchStagingDepth <= 0 || m.fetchStagingDepth > 64) {
     error = file + ": invalid instruction fetch geometry";
     return false;
   }
