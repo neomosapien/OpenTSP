@@ -19,3 +19,9 @@ compiler-qualify work toolchain:
     just compiler-setup
     just compiler-build '{{work}}/build' '{{toolchain}}'
     PYTHONPATH='{{toolchain}}/build/stablehlo/python_packages/stablehlo' TSPC_IMPORT='{{work}}/build/bin/tspc-import' TSPC_OPT='{{work}}/build/bin/tspc-opt' TSPC_SCHED='{{work}}/build/bin/tspc-sched' TSPC_IR_CHECK='{{work}}/build/bin/tspc-ir-check' just compiler-test '{{work}}/qualification'
+
+# Compile, link and run generated programs on the prototype ISS wrapper.
+# With TANG_CORE set the test also runs a stalled Verilator differential.
+compiler-tang:
+    cargo build --release -p tang-sim
+    OPENTSP_ROOT="$PWD" OTS_SPEC_DIR="$PWD/opentsp-arch-spec" PYTHONPATH="$PWD/opentsp-compiler:$PWD/opentsp-sw-toolchain/python:$PWD/opentsp-arch-spec/reference${PYTHONPATH:+:$PYTHONPATH}" TANG_SIM="${CARGO_TARGET_DIR:-$PWD/target}/release/tang-sim" python3 opentsp-compiler/tests/tang_target_check.py

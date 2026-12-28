@@ -10,7 +10,7 @@ Candidates:
     file, or `required-features` of a `[[test]]` entry in Cargo.toml).
 
 A candidate is wired when it is reachable from one of the root recipes (`test`, `check-docs`, `lint`, `verify-all`, `iss-diff`,
-`iss-vectors`, `model-test`, `programs`, `e2e`) or from an area recipe from docs/testing.md (`compiler-fast`, `compiler-qualify`, `fpga-program`, `fpga-rtl`, `asm-diff`, `showcase-reference`, `vllm-unit`,
+`iss-vectors`, `model-test`, `programs`, `e2e`) or from an area recipe from docs/testing.md (`compiler-fast`, `compiler-tang`, `compiler-qualify`, `fpga-program`, `fpga-rtl`, `asm-diff`, `showcase-reference`, `vllm-unit`,
 `vllm-e2e`, `vllm-serve-test`, `model-prove`, `ras-prove`, `ras-qualify`). A CI workflow is not a root: CI does not run
 in this repository, so a check that only a workflow runs is reported, and is listed with the reason `ci` until a local gate runs it.
 
@@ -37,6 +37,7 @@ from pathlib import Path
 ROOTS = ["test", "check-docs", "lint", "verify-all", "iss-diff", "iss-vectors", "model-test", "programs", "e2e"]
 AREA_ROOTS = [
     "compiler-fast",
+    "compiler-tang",
     "compiler-qualify",
     "fpga-program",
     "fpga-rtl",
