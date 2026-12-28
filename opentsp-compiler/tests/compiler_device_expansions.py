@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import compiler_device_execution as device
 import compiler_device_upstream as upstream
 
 
@@ -40,8 +41,8 @@ if __name__ == "__main__":
                 rows.append(row)
             stream.flush()
         stream.write("\n]\n")
-    assert len(rows) == args.count * 4
-    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in ("ref", "mini")
+    assert len(rows) == args.count * device.VARIANTS_PER_CASE
+    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in device.PROFILES
                                        for m in ("mandatory", "selected")}
     failed = [r for r in rows if "failure" in r]
     assert not failed, (len(failed), failed[0]["id"], failed[0]["failure"])

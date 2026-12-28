@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 
+import compiler_device_execution as device
 import compiler_device_upstream as upstream
 
 
@@ -27,8 +28,8 @@ if __name__ == "__main__":
         with ThreadPoolExecutor(max_workers=5) as pool:
             rows.extend(row for outputs in pool.map(upstream.check, group) for row in outputs)
     args.report.write_text(json.dumps(rows) + "\n")
-    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in ("ref", "mini")
+    assert {r["id"] for r in rows} == {f"{c[0]}/{p}/{m}" for c in cases for p in device.PROFILES
                                        for m in ("mandatory", "selected")}
     failures = [r for r in rows if "failure" in r]
     assert not failures, (len(failures), failures[0]["id"], failures[0]["failure"])
-    assert len(rows) == 32 and all(r["cycles"] > 0 for r in rows)
+    assert len(rows) == len(cases) * device.VARIANTS_PER_CASE and all(r["cycles"] > 0 for r in rows)

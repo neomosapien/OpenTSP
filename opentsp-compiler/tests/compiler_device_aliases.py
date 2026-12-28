@@ -1,6 +1,7 @@
 """Use exported strided aliases, storage-preserving reshapes and allocating copies on device."""
 import torch
 from compiler_alias_execution import Change
+from compiler_device_execution import VARIANTS_PER_CASE
 from compiler_device_state import compare, options
 from compiler_export_check import archive
 
@@ -24,5 +25,5 @@ def cases():
 
 if __name__ == "__main__":
     rows = compare(options(), cases())
-    assert len(rows) == len({r["id"] for r in rows}) == 24
-    assert sum(len(r["observed"]) for r in rows) == 72
+    assert len(rows) == len({r["id"] for r in rows}) == 6 * VARIANTS_PER_CASE
+    assert sum(len(r["observed"]) for r in rows) == 18 * VARIANTS_PER_CASE
