@@ -45,7 +45,11 @@ Startup primes the queue heads without consuming a logical cycle. Stage completi
 
 The external computer loads a program and weight image, tokenizes the input, starts the request and decodes returned IDs into text. The board's [sequencer](../opentsp-fpga/rtl/tang_board.sv) loads stage text, schedules DMA and advances positions and layers. A [platform restart](../opentsp-arch-spec/docs/platform.md) between stages preserves SRAM. The 50 MHz core and the 100 MHz DDR3 user interface communicate through ordered dual-clock FIFOs. The controller reserves a response tag before issuing a read and limits outstanding reads to 60. The return FIFO holds 128 entries. The memory channel uses byte enables for the transposed value cache.
 
-The [program](../opentsp-fpga/program/tinystories.py) uses board DDR3 for immutable tables, weights, program text and a mutable 2 MiB KV cache. DMA feeds and drains the existing OpenTSP host streams. DDR3 holds no architectural SRAM slices. Both prefill and greedy generation execute all eight transformer blocks on the programmed device.
+The [TSPC target](../opentsp-compiler/tspc/docs/tang/README.md) compiles a recurrent ONNX graph to the sequencer format. It emits distinct prefill and generation lists. Prefill drops operations after the last required KV update. Generation includes the vocabulary projection and greedy selection. The optimized compiler interleaves maximum and index tracking with tiled projections. It generates its own instruction queues and DMA descriptors.
+
+### Hand-scheduled reference
+
+The [reference program](../opentsp-fpga/program/tinystories.py) uses board DDR3 for immutable tables, weights, program text and a mutable 2 MiB KV cache. DMA feeds and drains the existing OpenTSP host streams. DDR3 holds no architectural SRAM slices. Both prefill and greedy generation execute all eight transformer blocks on the programmed device.
 
 | Stages | Computation |
 |---|---|
@@ -66,6 +70,7 @@ The head receives 804,352 32-byte weight vectors, one per architectural cycle in
 
 ## Checking the result
 
+- `just compiler-tang` checks the Python API, CLI, ISS outputs, KV layout and image linkage. Set `TANG_CORE` to the Verilator executable for placement probes and differential simulation.
 - `just fpga-program` compares the ISS program with a NumPy reference using synthetic weights.
 - `just fpga-rtl` checks arithmetic, queue generation, stream stalls and wraparound, randomized programs, stage-end SRAM and cycle counts, the board logic, host recovery, asynchronous FIFOs and JTAG framing. Fault controls perturb results, reference bytes or transport checksums. The cycle comparisons cover the tested schedules.
 - The `cells` builds use project models of Gowin primitives. The dedicated link test models the user-register data phase. Top-level simulation substitutes PLL and DDR models and uses UART. The physical build adds `GW_JTAG` and the actual vendor IP.

@@ -71,4 +71,3 @@ def _walk(p):
             index[i] = 0
         else:
             return
-

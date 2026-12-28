@@ -19,7 +19,7 @@ cp "$CHECKPOINT/tokenizer.json" "$PKG/"
 target/release/tang-sim opentsp-fpga/config/tang138k.json "$PKG" 8 7454 2402 257 640
 ```
 
-For this revision of the checkpoint the packed image is 41,101,984 bytes, SHA-256 `f09a3aa69b308a27d7e27f0fabdbb28167e3859261262d0c51cf7b409b19b93a`. The reference run for “Once upon a time” should return `11 612 373 257 1310 2576 3706 20037`. Resolve diagnostics before loading a program. The hardware implements a subset of the profile. A clean ISS run alone cannot validate arbitrary programs for this prototype.
+For this revision of the checkpoint the packed image is 41,110,272 bytes, SHA-256 `2a763c8523ff2f764d84e1f2e57c4e9d474f0188c53ef60010e5f2d30fb586c0`. The reference run for “Once upon a time” should return `11 612 373 257 1310 2576 3706 20037`. Resolve diagnostics before loading a program. The hardware implements a subset of the profile. A clean ISS run alone cannot validate arbitrary programs for this prototype.
 
 ## Prepare the Mac build
 

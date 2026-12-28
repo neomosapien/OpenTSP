@@ -48,7 +48,7 @@ module tile(input clk,input [255:0] ci,input [35:0] ing,input [255:0] bus,input 
  always @(posedge clk) begin if(va) va_<=opd; if(vb) vb_<=opd; vr1<=vr; a1<={va_[96+8*vs+:8],va_[64+8*vs+:8],va_[32+8*vs+:8],va_[8*vs+:8]}; b1<={vb_[96+8*vs+:8],vb_[64+8*vs+:8],vb_[32+8*vs+:8],vb_[8*vs+:8]};
   for(int i=0;i<4;i=i+1) if(vr1[i]) {vo[96+8*i+:8],vo[64+8*i+:8],vo[32+8*i+:8],vo[8*i+:8]}<=y; end
  // cross-lane select: this tile's four output bytes out of the 32-byte bus
- reg [31:0] sbr; assign sb=sbr; reg [31:0] mapr,m2; reg [31:0] sx; reg [255:0] sm; 
+ reg [31:0] sbr; assign sb=sbr; reg [31:0] mapr,m2; reg [31:0] sx; reg [255:0] sm;
  always @(posedge clk) begin sbr<=opr[31:0]; mapr<=opr[67:36]; m2<=mapr; for(int i=0;i<4;i=i+1) begin for(int j=0;j<8;j=j+1) sm[64*i+8*j+:8]<=bus[8*(4*j+mapr[8*i+:2])+:8]; sx[8*i+:8]<=sm[64*i+8*m2[8*i+2+:3]+:8]; end end
  // stream register write ports
  reg [11:0] ss1; reg [35:0] in1; always @(posedge clk) begin ss1<=ssel; in1<=ing; for(int i=0;i<4;i=i+1) case(ss1[3*i+:3])

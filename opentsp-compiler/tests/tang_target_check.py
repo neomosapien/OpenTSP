@@ -14,12 +14,13 @@ import numpy as np
 import onnx
 
 from opentsp_models.tinystories import build
+from opentsp_tools import paths
 from tspc import pipeline
 from tspc.contracts import CompilationError, DeploymentConfig
 from tspc._tang_emit import MACHINE_SHA, SPEC_SHA, checksum, target
 from tspc.tang import compile_onnx
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(paths.ROOT)
 PROFILE = ROOT / "opentsp-fpga/config/tang138k.json"
 SIM = Path(os.environ.get("TANG_SIM", ROOT / "target/release/tang-sim"))
 CONFIG = DeploymentConfig(profile="tang138k", optimize=True, approximate_f32_matmul=True)
@@ -136,6 +137,25 @@ class TangTarget(unittest.TestCase):
         compile_onnx(model(65, 128), prefill=model(65, 128, False), work_dir=out, config=cfg)
         self.run_image(out, [0], 1, [64])
         self.run_image(out, [0, 0], 1, [31])
+
+    def test_cli(self):
+        src, out = self.work / "step.onnx", self.work / "compiled"
+        onnx.save(renamed(model(65)), src)
+        args = [sys.executable, "-m", "tspc.tang", str(src), "-o", str(out)]
+        denied = subprocess.run(args, capture_output=True, text=True)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("--mxm32", denied.stderr)
+        self.assertFalse(out.exists())
+        args.append("--mxm32")
+        if os.environ.get("TANG_CORE"):
+            args.extend(["--tune-core", os.environ["TANG_CORE"], "--trials", "4", "-j", "2"])
+        compiled = subprocess.run(args, capture_output=True, text=True, check=True)
+        manifest = (out / "lowering.json").read_bytes()
+        self.assertIn(hashlib.sha256(manifest).hexdigest(), compiled.stdout)
+        self.assertEqual(json.loads(manifest)["source"], hashlib.sha256(src.read_bytes()).hexdigest())
+        if os.environ.get("TANG_CORE"):
+            self.assertEqual(json.loads(manifest)["tuning"]["trials"], 4)
+        self.run_image(out, [0, 0], 1, [31], verify_rtl=True)
 
     def test_different_compute(self):
         out = self.work / "modified"
