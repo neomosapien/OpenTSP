@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From Sail to a working FPGA · OpenTSP</title>
+<meta name="description" content="See how AI agents used Sail, the ISS and RTL simulation to run a TSPC program for TinyStories-8M on the Tang Mega 138K Pro.">
+<meta property="og:title" content="From Sail to a working FPGA · OpenTSP">
+<meta property="og:description" content="See how AI agents used Sail, the ISS and RTL simulation to run a TSPC program for TinyStories-8M on the Tang Mega 138K Pro.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../images/opentsp-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="story.css">
+<script type="module" src="story.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+  <div class="wide top">
+    <a class="logo" href="../"><img src="../images/opentsp-logo.svg" alt="OpenTSP" width="143" height="32"></a>
+    <nav aria-label="Main">
+      <a href="../#system">System</a>
+      <a href="../#status">Status</a>
+      <a href="../#research">Research</a>
+      <a href="../#news">News</a>
+      <a href="../playground/">Playground</a>
+      <a href="https://github.com/neomosapien/OpenTSP#documentation">Docs</a>
+      <a href="https://github.com/neomosapien/OpenTSP">GitHub</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+
+<section>
+  <div class="wide hero">
+    <div>
+      <p class="eyebrow">AI-native development</p>
+      <h1>From Sail to a <span>working FPGA</span></h1>
+      <p class="lead">How AI agents used an executable specification and a cycle-aware simulator to build a two-superlane OpenTSP processor and run TinyStories-8M on it.</p>
+      <p class="actions"><a class="button main" href="#design">Follow the design</a> <a class="button" href="#results">Board results</a></p>
+      <p class="small">Tang Mega 138K Pro · OpenTSP 0.1 subset</p>
+    </div>
+    <div>
+      <div class="chip" id="replay">
+        <header><b>TinyStories-8M</b><span class="cycle">Board replay</span></header>
+        <svg class="board" viewBox="0 0 600 240" role="img" aria-labelledby="board-title board-description">
+          <title id="board-title">Tang Mega 138K Pro data path</title>
+          <desc id="board-description">The host sends a prompt over JTAG. Both superlanes execute on the FPGA, with weights and the key and value cache in DDR3. The board returns the selected IDs.</desc>
+          <defs>
+            <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse">
+              <circle cx="1" cy="1" r=".8" fill="#34496b"/>
+            </pattern>
+            <linearGradient id="package" x2=".75" y2="1">
+              <stop stop-color="#253d6e"/><stop offset="1" stop-color="#142440"/>
+            </linearGradient>
+            <linearGradient id="cell">
+              <stop stop-color="#396deb"/><stop offset="1" stop-color="#98baff"/>
+            </linearGradient>
+            <pattern id="pins" width="8" height="8" patternUnits="userSpaceOnUse">
+              <path d="M2 0v8" stroke="#6984ae" stroke-width="3"/>
+            </pattern>
+            <pattern id="gates" width="9" height="24" patternUnits="userSpaceOnUse">
+              <path d="M0 0v24" stroke="#101e3a" stroke-width="2"/>
+            </pattern>
+            <g id="lane">
+              <rect width="144" height="21" rx="2" fill="url(#cell)"/>
+              <rect width="144" height="21" fill="url(#gates)"/>
+            </g>
+            <g id="pad" fill="#101c33" stroke="#426397" stroke-width="1.6">
+              <circle r="3"/><circle cx="11" r="3"/><circle cx="22" r="3"/><circle cx="33" r="3"/>
+            </g>
+            <g id="bus" fill="none" stroke="#365483" stroke-width="1.3">
+              <path d="M0 0h46l23 23h36M0 6h43l23 23h39M0 12h40l23 23h42M0 18h37l23 23h45"/>
+              <path d="M0 24h34l23 23h48M0 30h31l23 23h51" stroke="#668dd5"/>
+            </g>
+          </defs>
+          <rect x="1" y="1" width="598" height="238" fill="url(#grid)"/>
+          <g fill="none" stroke="#2d486f" stroke-width="1.25" stroke-linejoin="round">
+            <path d="M4 42h78l19 19h41l16-16h57M4 50h74l19 19h48l16-16h51M43 26h60l19 19h13l16-16h76l18 18M79 193h62l24-24h72M8 220h122l22-22h73M55 212h72l20-20h76"/>
+            <path d="M263 82V28l-14-14h-57M272 82V24L255 7h-37M351 80V21l13-13h77l20 20h85M361 85V23l8-8h69l20 20h54M293 169v55h-88M301 174v57H184M370 175v40l13 13h77l18-18h97M378 174v38l9 9h70l19-19h72"/>
+            <path d="M529 62V32l14-14h46M540 60V37l12-12h44M511 177v13l8 8h70M34 117H1M34 123H1M34 129H1"/>
+          </g>
+          <use href="#pad" x="17" y="26"/><use href="#pad" x="132" y="14"/>
+          <use href="#pad" x="493" y="222"/><use href="#pad" x="103" y="228"/>
+          <use href="#pad" x="565" y="56" transform="rotate(90 565 56)"/>
+          <use href="#bus" transform="translate(101 77)"/>
+          <use href="#bus" transform="translate(101 169) scale(1 -1)"/>
+          <use href="#bus" transform="translate(497 61) scale(-1 1)"/>
+          <use href="#bus" transform="translate(497 180) scale(-1 -1)"/>
+          <g fill="none" stroke="#5684d8" stroke-width="1.6">
+            <path d="M75 114h57l22 22h60M75 122h54l22 22h63M75 130h50l22 22h67"/>
+            <path d="M386 115h57l25-25h57M386 125h57l25 25h57"/>
+          </g>
+          <g fill="none" stroke="#80f1d0" stroke-width="2" class="signal">
+            <path d="M75 122h54l22 22h63M386 115h57l25-25h57M525 150h-57l-25-25h-57M214 152h-67l-22-22H75"/>
+          </g>
+          <g fill="#142441" stroke="#5c79a4">
+            <rect x="23" y="83" width="86" height="80" rx="6"/>
+            <rect x="485" y="56" width="92" height="129" rx="6"/>
+          </g>
+          <use href="#pad" x="49" y="98"/><use href="#pad" x="49" y="148"/>
+          <path d="M500 70h62M500 76h62M500 165h62M500 171h62" stroke="#526f99" stroke-width="3" stroke-dasharray="4 4"/>
+          <g fill="url(#pins)">
+            <path d="M217 25h166v190H217z"/>
+            <path d="M221 16h158v208H221z" transform="rotate(90 300 120)"/>
+          </g>
+          <rect x="205" y="33" width="190" height="174" rx="10" fill="url(#package)" stroke="#7296d3" stroke-width="1.5"/>
+          <rect x="211" y="39" width="178" height="162" rx="6" fill="none" stroke="#405b8b"/>
+          <circle cx="221" cy="49" r="2.5" fill="#93b6f6"/>
+          <use href="#lane" x="228" y="83"/><use href="#lane" x="228" y="113"/>
+          <g fill="#e6efff" text-anchor="middle" font-size="16" font-weight="550">
+            <text x="66" y="129">JTAG</text>
+            <text x="531" y="114">DDR3</text>
+            <text x="300" y="68" font-size="19">OpenTSP</text>
+            <text x="300" y="161">2 superlanes</text>
+          </g>
+          <g fill="#a8c3ef" text-anchor="middle" font-size="14">
+            <text x="300" y="184">50 MHz</text>
+            <text x="531" y="134" font-size="13">100 MHz</text>
+            <text x="531" y="151" font-size="13">user port</text>
+          </g>
+        </svg>
+        <p class="output"><span><span id="prompt">Once upon a time</span><span id="continuation">, there was a little girl named Lily</span></span></p>
+        <p class="token-ids"><span>Output IDs <span id="ids">11 612 373 257 1310 2576 3706 20037</span></span></p>
+        <div class="transport" hidden>
+          <button id="play" type="button">
+            <svg aria-hidden="true" width="15" height="16" viewBox="0 0 16 16"><path d="M3 1l11 7-11 7Z" fill="currentColor"/></svg>
+            <span>Replay</span>
+          </button>
+          <input type="range" min="0" max="8" value="8" id="position" aria-label="Generated tokens">
+          <output for="position" id="counter">8 / 8</output>
+        </div>
+      </div>
+      <p class="small">Blue text marks the eight tokens returned by the board. Replay shows the recorded output at a slower pace.</p>
+    </div>
+  </div>
+</section>
+
+<section id="design">
+  <div class="wide">
+    <div class="two intro">
+      <h2>A stalled read changed the RTL</h2>
+      <p>We set the hardware constraints and reviewed the evidence. AI agents designed datapaths, wrote SystemVerilog and used failing tests to trace errors back to individual cycles.</p>
+    </div>
+    <div class="two example">
+      <ol class="rows">
+        <li><b>Start from observable behavior</b><span>The <a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-arch-spec/README.md">Sail model</a> defines when a value becomes visible. The <a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-iss/README.md">Rust instruction-set simulator</a> (ISS) gives a fast reference for the same program.</span></li>
+        <li><b>Fit two superlanes on the FPGA</b><span>The streams alone need 737,280 bits. The FPGA has 138,240 logic flip-flops. Agents mapped streams to RAM slots and split each 32-product matrix row across two beats.</span></li>
+        <li><b>Turn the mismatch into a test</b><span>When a receive stalled, a second read overwrote a live byte. Agents built a calendar that holds new results until their commit cycle, then retested with stalls and address wraparound.</span></li>
+      </ol>
+      <div>
+        <div class="trace">
+          <h3>Two reads share a stream slot</h3>
+          <p class="small">Architectural cycle</p>
+          <div class="dates">
+            <span>0</span><span>8</span><span>10</span><span>12</span><span>18</span><span>20</span>
+          </div>
+          <div class="events-grid">
+            <div class="first-byte">Read<br>11</div><div>Read<br>22</div><div class="first-byte">Due<br>11</div><div class="first-byte">Use<br>11</div><div>Due<br>22</div><div>Use<br>22</div>
+          </div>
+          <div class="pair"><span>Early overwrite</span><s>0x2222</s></div>
+          <div class="pair"><span>ISS and corrected RTL</span><strong>0x2211</strong></div>
+        </div>
+        <p class="small">Bytes are hexadecimal. At cycle 12, the first byte must still be readable, however many FPGA clocks the stall takes. <a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-fpga/tests/test_stream.py">Read the regression test</a>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="compile">
+  <div class="wide">
+    <div class="two intro">
+      <h2>From a graph to a board image</h2>
+      <p>The exporter describes one recurrent step in ONNX. TSPC takes the graph through its standard passes for the <code>tang138k</code> profile. It generates each instruction queue from the graph.</p>
+    </div>
+    <ol class="pipeline" aria-label="TSPC intermediate representations">
+      <li><b>IR-0</b><span>Check semantics</span></li>
+      <li><b>IR-1</b><span>Structure the graph</span></li>
+      <li><b>IR-2</b><span>Distribute work</span></li>
+      <li><b>IR-3</b><span>Tile operations</span></li>
+      <li><b>IR-4</b><span>Schedule cycles</span></li>
+    </ol>
+    <div class="two example">
+      <div>
+        <h3>Compile the exported step</h3>
+<pre class="code" tabindex="0" aria-label="Compile step.onnx for tang138k"><b>tspc-tang</b> step.onnx \
+  --profile tang138k \
+  --mxm32 --optimize \
+  --end-token 50256 -o board</pre>
+        <p class="small">This run opts into f16 matrix operands and f32 accumulation. The linked image includes program text, transfer descriptors and data. <a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/guide/README.md">Try the full example</a>.</p>
+      </div>
+      <ol class="rows">
+        <li><b>Compare before programming</b><span>Verilator ran with randomized stalls. All 1,618 non-boot stage snapshots of the 192 KiB on-chip SRAM matched the ISS.</span></li>
+        <li><b>Route the design</b><span>Gowin on macOS placed and routed the RTL. All 340 block RAMs were used. Setup and hold passed at 50 MHz with 0.192 ns and 0.181 ns of slack.</span></li>
+        <li><b>Load the image over JTAG</b><span>The host tokenizes “Once upon a time” into four IDs. The board runs embedding, eight transformer blocks, KV updates, the vocabulary projection and greedy choice. Each chosen ID feeds the next step.</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <div class="wide">
+    <div class="two intro">
+      <h2>What the board returned</h2>
+      <p>The example took 1.251 seconds including boot, with the image already loaded. Across eight requests, all 61 generated IDs matched the ISS and an independent numerical reference.</p>
+    </div>
+    <dl class="numbers">
+      <div><dt class="small">prefill tokens per second</dt><dd id="pre-rate">17.772</dd></div>
+      <div><dt class="small">decode tokens per second</dt><dd id="dec-rate">7.394</dd></div>
+      <div><dt class="small">milliseconds in the LM head per step</dt><dd id="lm-ms">72.536</dd></div>
+    </dl>
+    <div class="two timing">
+      <div>
+        <h3>One more decode step</h3>
+        <div class="cost" aria-hidden="true"><span></span></div>
+        <div class="legend"><span>LM head · 53.6%</span><span>Other work · 46.4%</span></div>
+      </div>
+      <p>Projecting onto 50,257 vocabulary entries and tracking the largest scores took more than half of the 135.241 ms step. The rates use differences between board counters. They exclude image transfer and host work.</p>
+    </div>
+    <p class="small">One sequence, greedy decoding, up to 256 positions. The prototype implements a subset of the architecture. <a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype.md#measured-performance">Measurement method</a> · <a href="run.json" download="tang138k-run.json">Download run data</a></p>
+  </div>
+</section>
+
+<section class="news" id="resources">
+  <div class="wide two">
+    <div>
+      <h2>Reproduce the run</h2>
+      <p class="muted">Start with the compiler and the ISS. Add Verilator to inspect the stage boundaries, then follow the board guide for the physical build.</p>
+    </div>
+    <ul class="rows go">
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/guide/README.md"><b>Compiler user guide</b><span>Install TSPC, compile TinyStories and check the result</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 3.8 13.2 8 9 12.2"/></svg></a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/architecture/README.md"><b>Compiler architecture</b><span>Inspect the passes, profiles and deployment formats</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 3.8 13.2 8 9 12.2"/></svg></a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype.md"><b>FPGA design</b><span>Follow the datapath, memory allocation and timing reports</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 3.8 13.2 8 9 12.2"/></svg></a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype-board.md"><b>Board guide</b><span>Build, configure and run the Tang Mega 138K Pro</span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 3.8 13.2 8 9 12.2"/></svg></a></li>
+    </ul>
+  </div>
+</section>
+
+</main>
+<footer>
+  <div class="wide">
+    <div class="about logo"><img src="../images/opentsp-logo.svg" alt="OpenTSP" width="143" height="32"><p>Open source under Apache 2.0</p></div>
+    <nav aria-label="Project"><h2>Project</h2><ul>
+      <li><a href="../#system">System</a></li>
+      <li><a href="../#status">Status</a></li>
+      <li><a href="../#news">News</a></li>
+    </ul></nav>
+    <nav aria-label="Documentation"><h2>Documentation</h2><ul>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/installation.md">Install</a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-arch-spec/README.md">Architecture</a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-sw-toolchain/README.md">Toolchain</a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-iss/README.md">Simulator</a></li>
+    </ul></nav>
+    <nav aria-label="Community"><h2>Community</h2><ul>
+      <li><a href="https://github.com/neomosapien/OpenTSP">GitHub</a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/issues">Issues</a></li>
+      <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/AGENTS.md">Contributing</a></li>
+    </ul></nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -17,11 +17,11 @@ Version 0.1 gives you an executable architecture, tools to program it, and a fas
 |---|---|---|
 | [Architecture and formal model](opentsp-arch-spec/README.md) | Architecture specification, executable Sail semantics, profiles, reference C harness, instruction catalogue, and conformance vectors | Use the model to compare architecture variants and validate hardware prototypes. |
 | [Formal verification](docs/assurance.md) | Component proofs, differential checks, and regression tests | **In progress.** Build a machine-checked correctness theorem for the complete Sail model across all admitted executions. |
-| [Software toolchain](opentsp-sw-toolchain/README.md) | Assembler, ELF objects, Safetensors weights, multi-chip manifests, and Schedule Explorer | Develop a compiler for mapping models to scheduled TSP programs, a debugger for tracing incorrect results, and a profiler for finding underused resources. Explore domain-specific languages (DSLs) for streaming computation and scheduling. |
+| [Software toolchain](opentsp-sw-toolchain/README.md) | Assembler, ELF objects, Safetensors weights, multi-chip manifests, and Schedule Explorer | Develop a debugger for tracing incorrect results and a profiler for finding underused resources. Explore domain-specific languages (DSLs) for streaming computation and scheduling. |
 | [Software simulation](opentsp-iss/README.md) | Cycle-aware Rust instruction-set simulator with diagnostics, traces, and activity reports | Improve simulation throughput to let developers iterate on larger workloads and more architecture variants. |
 | [Inference-engine integration](opentsp-vllm/README.md) | A working vLLM bridge with TinyStories on one simulated chip and GPT-2 small on four | Explore how runtime batching, KV-cache allocation, and prefix reuse can work with statically scheduled multi-chip pipelines. |
-| [Experimental compiler](opentsp-compiler/README.md) | Static model import, scheduled programs and an optional [Tang FPGA target](opentsp-compiler/tspc/docs/tang/README.md) | Compile a recurrent ONNX step into a board image and check it on the ISS and RTL. |
-| [FPGA prototyping](docs/fpga-prototype.md) | Two-superlane RTL subset, TinyStories-8M program and [Tang Mega 138K Pro build guide](docs/fpga-prototype-board.md) | Extend instruction coverage and compare the implementation with the architecture's conformance vectors. |
+| [Experimental compiler](opentsp-compiler/README.md) | Static model import, scheduled programs and [recurrent ONNX compilation for Tang](opentsp-compiler/tspc/docs/tang/README.md) | Expand graph coverage and use physical execution costs in schedule selection. |
+| [FPGA prototyping](docs/fpga-prototype.md) | Two-superlane RTL subset and [TinyStories-8M measurements on the Tang Mega 138K Pro](docs/fpga-prototype.md#measured-performance) | Extend instruction coverage and compare the implementation with the architecture's conformance vectors. |
 
 ## Architecture inspiration
 
@@ -91,7 +91,9 @@ Pass external `.safetensors` weight packages with `--weights`. The assembler exi
 - [Install and build](docs/installation.md) on macOS, Linux or in an Ubuntu container.
 - [Run the demos](docs/demos.md) for four-chip GPT-2 and single-chip TinyStories, including HTTP usage and the serving package layout.
 - [Try programs in a browser tab](opentsp-web/README.md) with the playground: edit, run, and watch each cycle on the chip.
-- [Build the website](opentsp-site/README.md): the homepage, with the playground in it.
+- [Compile and run a model](opentsp-compiler/tspc/docs/guide/README.md) or follow the [TSPC architecture](opentsp-compiler/tspc/docs/architecture/README.md) from IR-0 to IR-4.
+- [Explore the Tang 138K prototype](docs/fpga-prototype.md) and [build and run it on a board](docs/fpga-prototype-board.md).
+- [Build the website](opentsp-site/README.md) with the [AI-native FPGA case study](opentsp-site/README.md#ai-native-fpga-case-study) and the playground.
 - [Write and inspect programs](opentsp-sw-toolchain/README.md) with the assembler, kernel cookbook and Schedule Explorer.
 - [Choose a test suite](docs/testing.md) by the behavior you need to check. The [assurance notes](docs/assurance.md) explain the coverage and its limits.
 

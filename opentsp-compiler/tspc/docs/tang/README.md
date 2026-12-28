@@ -1,5 +1,9 @@
 # Compile for the Tang Mega 138K Pro
 
+See the [user guide](../guide/README.md) for a complete TinyStories-8M
+request and the [architecture guide](../architecture/README.md) for the
+compiler passes, machine description and indexed I/O contract.
+
 `tang138k` is a machine description used by the native IR-0 through
 IR-4 pipeline. Its two superlanes, 12 MEM slices per side, 256 words
 per slice and 512-byte instruction queues come from the 0.1 profile.

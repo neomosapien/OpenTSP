@@ -5,13 +5,18 @@ inference subset targeting OpenTSP 0.1 profiles and the reference instruction-se
 simulator (ISS). It lives under `opentsp-compiler/` in the OpenTSP repository.
 The external SDK dependency stays pinned at `opentsp-tools==0.1.0`.
 
+Start with the [user guide](tspc/docs/guide/README.md) to compile an ONNX
+graph, check its outputs and load a board image. The [architecture
+guide](tspc/docs/architecture/README.md) traces the passes from IR-0 to IR-4
+and explains how a profile selects legal schedules and I/O contracts.
+
 The [component reference](tspc/docs/README.md) ships inside both the source
-distribution and the wheel. Start with
+distribution and the wheel. It covers
 [supported operations and limitations](tspc/docs/support/README.md),
 [numerical policy](tspc/docs/numerics/README.md), and runnable
 [compile and run tutorials](tspc/docs/tutorials/README.md). This component is
 separate from an inference serving engine, claims no arbitrary model coverage,
-and carries no physical-device qualification.
+and has no general physical-device qualification. The [board measurements](../docs/fpga-prototype.md#measured-performance) cover one compiled TinyStories-8M graph and a specific RTL build.
 
 The standard machine set includes the two-superlane `tang138k` profile.
 See [native compilation and the FPGA sequencer](tspc/docs/tang/README.md)

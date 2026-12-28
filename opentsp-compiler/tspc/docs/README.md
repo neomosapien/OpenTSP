@@ -6,7 +6,11 @@ external SDK dependency stays pinned at `opentsp-tools==0.1.0`. It is separate
 from an inference serving engine, and its named tensor interface and decoder
 adapter share bundle admission and device execution.
 
-Start with [installation](installation/README.md) and the
+The [user guide](guide/README.md) walks through two ONNX examples and
+the [architecture guide](architecture/README.md) follows a program through
+IR-0 to IR-4, scheduling, deployment and execution.
+
+See [installation](installation/README.md) and the
 [compile and run tutorials](tutorials/README.md). The following documents define
 current component behavior.
 

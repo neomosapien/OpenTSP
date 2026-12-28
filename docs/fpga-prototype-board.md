@@ -4,6 +4,8 @@ The [implementation notes](fpga-prototype.md) explain the two-superlane core, th
 
 ## Compile a model image with TSPC
 
+The [compiler user guide](../opentsp-compiler/tspc/docs/guide/README.md) walks through the measured TinyStories-8M example. Compare the counters with the [board measurements](fpga-prototype.md#measured-performance). Use the compiled package as a unit. Offsets and checksums from the hand-scheduled example below belong to a separate image.
+
 The [Tang compiler guide](../opentsp-compiler/tspc/docs/tang/README.md) covers the ONNX input, optional RTL tuning, image checks and direct loading. Both generators below and in that guide use the same board ABI. Each generated image has its own checksum and header.
 
 ## Build the separate hand-scheduled reference image
@@ -47,7 +49,7 @@ Use `--prepare` to inspect `opentsp.sv` and `build.tcl` before running `gw_sh bu
 
 ## Inspect the routed design
 
-Use the final reports from the same run as the bitstream. In `impl/gwsynthesis/tang138k_syn_rsc.xml`, check that the full processor including `u_store`, `u_vxm`, `u_mxm` and `u_sxm` is present along with `u_ddr3` and `u_bridge`. A controller-only test cannot establish processor fit.
+See the [worked resource and timing tables](fpga-prototype.md#synthesis-placement-and-routing) for a complete reference build. Use the final reports from the same run as the bitstream. In `impl/gwsynthesis/tang138k_syn_rsc.xml`, check that the full processor including `u_store`, `u_vxm`, `u_mxm` and `u_sxm` is present along with `u_ddr3` and `u_bridge`. A controller-only test cannot establish processor fit.
 
 - Check `impl/pnr/tang138k.rpt.txt` against `board/tang138k_pro.cst`. The four dedicated JTAG pins are TCK H12, TMS H11, TDI H10 and TDO J10. Check global clocks, pin standards, utilization and warnings.
 - Inspect the active constraints in `impl/pnr/tang138k.tr`. Require all expected clocks and no negative setup, hold, recovery, removal or minimum pulse width slacks. Check the endpoint and total negative slack tables. The expected frequencies in MHz are 50 for `sys_clk`, 25 for `tck_pad_i`, 400 for `memory_clk`, and 100 each for `clk` and `clk100`. Two setup tables cover the two crossing directions between `sys_clk` and `clk`. The unrestricted setup report shows the worst paths across clock pairs. Check the global endpoint, Fmax and slack summaries as well.

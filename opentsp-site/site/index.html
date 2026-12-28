@@ -37,6 +37,7 @@
       <p class="lead">OpenTSP is a research project for machine-learning accelerators that software schedules cycle by cycle. It connects a formal architecture, a toolchain, fast simulation and FPGA prototypes.</p>
       <p class="actions"><a class="button main" href="#start">Get started</a> <a class="button" href="https://github.com/neomosapien/OpenTSP">View on GitHub</a></p>
       <p class="small">Version 0.1, Apache 2.0 license</p>
+      <p class="case-link"><a href="ai-native/">How AI agents helped build the FPGA prototype <span aria-hidden="true">→</span></a></p>
     </div>
     <div>
       <div class="chip">
@@ -56,7 +57,7 @@
   <div class="wide">
     <div class="two intro">
       <h2>One system, from model to hardware</h2>
-      <p>Follow a program from top to bottom. Solid parts are in version 0.1. Dashed parts will be released soon.</p>
+      <p>Follow a program from its source to the machines that run it. The compiler is experimental and the FPGA implements a subset of version 0.1.</p>
     </div>
     <div class="system">
       <p class="step">Start with</p>
@@ -69,7 +70,12 @@
       <svg class="arrow" viewBox="0 0 12 30" aria-hidden="true"><path d="M6 2v24M1.5 21.5l4.5 5 4.5-5"/></svg>
 
       <p class="step">Plan</p>
-      <div class="box later"><h3><a href="#soon">Experimental compiler</a> <span class="soon">Coming soon</span></h3>Maps a model to units, streams and cycles</div>
+      <div class="box"><h3><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/README.md">TSPC compiler</a></h3>Maps a model to units, streams and cycles
+        <ul class="parts">
+          <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/guide/README.md">User guide</a></li>
+          <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/architecture/README.md">Architecture</a></li>
+        </ul>
+      </div>
       <div class="box across2"><h3><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-sw-toolchain/README.md">Assembler</a></h3>Checks a schedule and packages it
         <ul class="parts">
           <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-arch-spec/docs/assembly.md">ELF objects</a></li>
@@ -103,10 +109,10 @@
           <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-vllm/README.md">vLLM bridge</a></li>
         </ul>
       </div>
-      <div class="box later"><h3><a href="#soon">FPGA prototype</a> <span class="soon">Coming soon</span></h3>OpenTSP on real hardware
+      <div class="box"><h3><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype.md">FPGA prototype</a></h3>Two superlanes on a Tang Mega 138K Pro
         <ul class="parts">
-          <li><span>RTL</span></li>
-          <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-arch-spec/docs/bring-up.md">Bring-up guide</a></li>
+          <li><a href="https://github.com/neomosapien/OpenTSP/tree/main/opentsp-fpga/rtl">RTL</a></li>
+          <li><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype-board.md">Board guide</a></li>
         </ul>
       </div>
 
@@ -141,19 +147,19 @@
       <tbody>
         <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-arch-spec/README.md">Architecture and model</a></th><td class="state now">Available</td><td data-label="Today">Specification, executable Sail model, chip profiles and test vectors</td><td class="muted" data-label="Next">Compare architecture variants</td></tr>
         <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/assurance.md">Formal verification</a></th><td class="state partly">In progress</td><td data-label="Today">Proofs of components; the whole machine is not proved yet</td><td class="muted" data-label="Next">A machine-checked theorem for the complete model</td></tr>
-        <tr><th scope="row"><a href="#soon">Experimental compiler</a></th><td class="state later">Coming soon</td><td data-label="Today">Not included; programs come from generators or are written by hand</td><td class="muted" data-label="Next">First release, which maps models to scheduled programs</td></tr>
+        <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-compiler/tspc/docs/guide/README.md">TSPC compiler</a></th><td class="state partly">Experimental</td><td data-label="Today">TSPC schedules static graphs and emits an FPGA image for supported recurrent steps</td><td class="muted" data-label="Next">Broader graph coverage and better cost models</td></tr>
         <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-sw-toolchain/README.md">Assembler and tools</a></th><td class="state now">Available</td><td data-label="Today">Assembler, object and weight formats, Schedule Explorer</td><td class="muted" data-label="Next">A debugger and a profiler for schedules</td></tr>
         <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-iss/README.md">Simulator</a></th><td class="state now">Available</td><td data-label="Today">One chip or several, with traces and activity reports; also runs in a browser</td><td class="muted" data-label="Next">Larger workloads and more variants</td></tr>
-        <tr><th scope="row"><a href="#soon">FPGA prototype</a></th><td class="state later">Coming soon</td><td data-label="Today">Not included; the model and test vectors to check it are ready</td><td class="muted" data-label="Next">RTL release, then comparison with the model</td></tr>
+        <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/docs/fpga-prototype.md">FPGA hardware</a></th><td class="state partly">Prototype</td><td data-label="Today">TinyStories-8M on the Tang Mega 138K Pro at 50 MHz</td><td class="muted" data-label="Next">More instructions and more checks against the specification</td></tr>
         <tr><th scope="row"><a href="https://github.com/neomosapien/OpenTSP/blob/main/opentsp-vllm/README.md">vLLM bridge</a></th><td class="state now">Available</td><td data-label="Today">TinyStories on one simulated chip, GPT-2 small on four</td><td class="muted" data-label="Next">Batching, cache pages and shared prefixes at run time</td></tr>
       </tbody>
     </table>
-    <div class="coming" id="soon">
+    <div class="feature" id="ai-native">
       <div class="two">
-        <div><h3>Experimental compiler</h3><p>Takes a machine-learning model and decides which unit does what in which cycle. Until now, that schedule came from a generator or from a person.</p></div>
-        <div><h3>FPGA prototype</h3><p>OpenTSP as RTL on an FPGA. It is checked against the model with test vectors, and what it teaches us goes back into the architecture.</p></div>
+        <div><h3>AI-native development at OpenTSP</h3><p>AI agents used the Sail model and the simulator to design and test a two-superlane processor. See the stalled read that changed its RTL.</p></div>
+        <div><h3>TinyStories on a real FPGA</h3><p>Follow one prompt through a TSPC program on the Tang Mega 138K Pro. Replay the eight tokens the board returned.</p></div>
       </div>
-      <p><a class="button light" href="https://github.com/neomosapien/OpenTSP">Watch on GitHub</a> <span>Both are coming soon.</span></p>
+      <p><a class="button light" href="ai-native/">Read the case study</a> <span>7.394 tokens/s in continuous decode at 50 MHz</span></p>
     </div>
   </div>
 </section>
@@ -168,7 +174,7 @@
       <div><dt class="small">instructions in the catalogue</dt><dd id="n-instructions">78</dd></div>
       <div><dt class="small">test vectors, for two chip profiles</dt><dd id="n-vectors">1,961</dd></div>
       <div><dt class="small">instruction queues on each chip</dt><dd id="n-queues">144</dd></div>
-      <div><dt class="small">cycles for one token of an eight-layer TinyStories model</dt><dd id="n-cycles">16,057</dd></div>
+      <div><dt class="small">cycles for one token of an eight-layer TinyStories model in the simulator</dt><dd id="n-cycles">16,057</dd></div>
       <div><dt class="small">simulated chips running GPT-2 small together</dt><dd>4</dd></div>
       <div><dt class="small">GPT-2 tokens a second in the simulator, on an Apple M5 Max</dt><dd id="n-speed">8.16</dd></div>
     </dl>
@@ -246,6 +252,7 @@
     <div id="news">
       <h2>News</h2>
       <ul class="rows dated">
+        <li><time datetime="2026-12-28">Dec 28, 2026</time><div><b><a href="ai-native/">From Sail to a working FPGA</a></b><span>TSPC compiles TinyStories-8M for a two-superlane prototype.</span></div></li>
         <li><time datetime="2026-12-24">Dec 24, 2026</time><div><b>Browser playground</b><span>Edit a program, run it and follow every cycle. Five lessons included.</span></div></li>
         <li><time datetime="2026-12-23">Dec 23, 2026</time><div><b>A faster TinyStories program</b><span>One token now takes 16,057 cycles, about a fifth of before.</span></div></li>
         <li><time datetime="2026-11-27">Nov 27, 2026</time><div><b>OpenTSP 0.1</b><span>The first release: architecture, toolchain, simulator and vLLM bridge.</span></div></li>

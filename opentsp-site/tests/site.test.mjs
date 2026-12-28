@@ -1,6 +1,7 @@
 // The built website: the recorded run is current and shows what the playground shows, the links lead somewhere, the numbers are
 // those of the repository, and the page works in a browser. Needs Playwright and Chromium. OPENTSP_SHOTS=DIR also writes screenshots.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -44,15 +45,15 @@ after(async () => {
 });
 
 /** The page in a new window; `troubles` collects errors, failed requests and requests to other hosts. */
-async function open(options = {}) {
+async function open(options = {}, path = '') {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...options });
   const troubles = [];
   page.on('pageerror', e => troubles.push(e.message));
   page.on('console', m => m.type() === 'error' && troubles.push(m.text()));
   page.on('request', q => !/^(data|blob):/.test(q.url()) && !q.url().startsWith(base) && troubles.push(q.url()));
   page.on('response', a => a.status() >= 400 && troubles.push(`${a.status()} ${a.url()}`));
-  await page.goto(base);
-  await page.waitForSelector('.controls:not([hidden])');
+  await page.goto(base + path);
+  if (!path) await page.waitForSelector('.controls:not([hidden])');
   return { page, troubles };
 }
 
@@ -76,11 +77,11 @@ test('the recorded run is current, and its values are where the playground shows
   assert.equal(run.stages.length, 8);
 });
 
-test('every link leads to a file, a heading or a part of the page', () => {
+function checkLinks(html, directory, minimumLinks) {
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length);
   const links = [...html.matchAll(/ href="([^"]+)"/g)].map(m => m[1]);
-  assert.ok(links.length > 50);
+  assert.ok(links.length > minimumLinks);
   const examples = JSON.parse(readFileSync(join(site, 'playground/examples/index.json'))).map(x => x.id);
   for (const link of links) {
     const [address, anchor] = link.split('#');
@@ -94,12 +95,18 @@ test('every link leads to a file, a heading or a part of the page', () => {
       assert.match(link, /^https:\/\/doi\.org\//);
       assert.ok(read('README.md').includes(link) || read('opentsp-arch-spec/README.md').includes(link), link);
     } else {
-      const path = join(site, address || 'index.html');
+      const path = join(site, directory, address || 'index.html');
       assert.ok(existsSync(path.endsWith('/') ? join(path, 'index.html') : path), link);
       if (address === 'playground/' && anchor) assert.ok(examples.includes(anchor.replace('example=', '')), link);
       if (!address) assert.ok(ids.includes(anchor), link);
+      if (address === '../' && anchor) assert.ok(readFileSync(join(site, 'index.html'), 'utf8').includes(`id="${anchor}"`), link);
     }
   }
+}
+
+test('every link leads to a file, a heading or a part of the page', () => {
+  checkLinks(html, '.', 50);
+  checkLinks(story, 'ai-native', 20);
 });
 
 test('the numbers are those of the repository', () => {
@@ -177,4 +184,101 @@ test('the links to the playground open it', async () => {
   assert.match(page.url(), /\/project\/playground\/(index\.html)?#example=add$/);
   assert.deepEqual(troubles, []);
   await page.close();
+});
+
+const story = readFileSync(join(site, 'ai-native/index.html'), 'utf8');
+const record = JSON.parse(read('docs/tang138k-run.json'));
+
+test('the case study reports the recorded clock differences and target files', () => {
+  assert.equal(readFileSync(join(site, 'ai-native/run.json'), 'utf8'), read('docs/tang138k-run.json'));
+  const { hardware, compiler, example, measurements: m } = record;
+  const digest = file => createHash('sha256').update(readFileSync(join(root, file))).digest('hex');
+  assert.equal(digest('opentsp-fpga/config/tang138k.json'), compiler.profile_sha256);
+  assert.equal(digest('opentsp-arch-spec/config/tang138k.json'), compiler.profile_sha256);
+  assert.equal(digest('opentsp-compiler/compiler/machines/tang138k.json'), compiler.machine_sha256);
+  assert.equal(compiler.image_sha256, record.paired_runs.final.image);
+  assert.equal(example.architectural_cycles, example.boot_cycles +
+    (example.input_ids.length - 1) * m.prefill_cycles + example.output_ids.length * m.decode_cycles);
+  const clocks = (pairs, extra) => pairs.reduce((sum, [a, b]) => sum + Math.abs(a - b), 0) / pairs.length / extra;
+  const prefill = clocks(m.prefill_clocks_1_2_inputs, 1);
+  const decode = clocks(m.decode_clocks_1_36_outputs, 35);
+  const head = clocks(m.head_clocks_1_9_repeats, 8);
+  const guide = read('docs/fpga-prototype.md');
+  for (const [id, expected, actual] of [
+    ['pre-rate', hardware.fpga_hz / prefill, m.prefill_tokens_s],
+    ['dec-rate', hardware.fpga_hz / decode, m.decode_tokens_s],
+    ['lm-ms', 1000 * head / hardware.fpga_hz, m.head_ms],
+  ]) {
+    assert.ok(Math.abs(expected - actual) < 1e-9);
+    assert.ok(story.includes(`id="${id}">${expected.toFixed(3)}<`), id);
+    assert.ok(guide.includes(expected.toFixed(3)), id);
+  }
+  assert.ok(html.includes(m.decode_tokens_s.toFixed(3)));
+  assert.ok(story.includes((100 * head / decode).toFixed(1) + '%'));
+  assert.ok(story.includes((example.fpga_clocks / hardware.fpga_hz).toFixed(3) + ' seconds'));
+  for (const type of ['Setup', 'Hold']) assert.ok(story.includes(hardware.minimum_slack_ns[type].toFixed(3) + ' ns'));
+  assert.ok(story.includes(`All ${hardware.pnr_used_available.BSRAM[0]} block RAMs`));
+});
+
+test('the FPGA replay shows precisely the recorded IDs and text, including pauses and rewinds', async () => {
+  const { page, troubles } = await open({ reducedMotion: 'reduce' });
+  const { prompt, pieces, output_ids: ids } = record.example;
+  await page.locator('.case-link a').click();
+  assert.equal(page.url(), base + 'ai-native/');
+  const slider = page.getByRole('slider');
+  await slider.waitFor();
+  assert.equal(await page.locator('#prompt').textContent(), prompt);
+  assert.equal(await slider.inputValue(), String(ids.length));
+  await page.getByRole('button', { name: 'Replay' }).click();
+  await page.waitForFunction(() => document.querySelector('#position').valueAsNumber > 0);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const paused = await slider.inputValue();
+  await page.waitForTimeout(650);
+  assert.equal(await slider.inputValue(), paused);
+  await slider.press('Home');
+  for (let i = 0; i <= ids.length; i++) {
+    if (i) await slider.press('ArrowRight');
+    assert.equal(await page.locator('#counter').textContent(), `${i} / ${ids.length}`);
+    assert.equal(await page.locator('#continuation').textContent(), pieces.slice(0, i).join(''));
+    assert.equal(await page.locator('#ids').textContent(), i ? ids.slice(0, i).join(' ') : '—');
+  }
+  await slider.press('ArrowLeft');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Replay' }).waitFor();
+  assert.equal(await slider.inputValue(), String(ids.length));
+  await page.getByRole('link', { name: 'Status' }).first().click();
+  assert.equal(page.url(), base + '#status');
+  assert.deepEqual(troubles, []);
+  await page.close();
+});
+
+test('the complete run is readable without scripts', async () => {
+  const { page, troubles } = await open({ javaScriptEnabled: false }, 'ai-native/');
+  assert.equal(await page.locator('#continuation').textContent(), record.example.pieces.join(''));
+  assert.equal(await page.locator('#ids').textContent(), record.example.output_ids.join(' '));
+  assert.equal(await page.locator('.transport').isVisible(), false);
+  assert.deepEqual(troubles, []);
+  await page.close();
+});
+
+test('the FPGA case study, program and controls fit each screen without external requests', async () => {
+  for (const width of [1920, 1440, 1024, 900, 760, 390, 320]) {
+    const { page, troubles } = await open({ viewport: { width, height: 900 }, reducedMotion: 'reduce' }, 'ai-native/');
+    await page.getByRole('slider').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const cut = await page.evaluate(() =>
+      [...document.querySelectorAll('h1, h2, h3, p, li, a, dt, dd, pre, button, .transport, .events-grid div')]
+        .filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.textContent.trim().slice(0, 50)),
+    );
+    assert.deepEqual(cut, [], `cut off at ${width}`);
+    assert.ok(await page.evaluate(() => [...document.fonts].every(f => f.status === 'loaded')));
+    if (process.env.OPENTSP_SHOTS) await page.screenshot({ path: join(process.env.OPENTSP_SHOTS, `story-${width}.png`), fullPage: true });
+    const y = () => page.locator('#position').evaluate(e => e.getBoundingClientRect().top + window.scrollY);
+    const end = await y();
+    await page.locator('#position').press('Home');
+    assert.equal(await y(), end, `slider moves at ${width}`);
+    assert.deepEqual(troubles, []);
+    await page.close();
+  }
 });
