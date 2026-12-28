@@ -196,6 +196,8 @@ def check(board):
 
 def generate(board, image, tokenizer, prompt, limit, clock, skip_check=False, out=sys.stdout):
     tokens = tokenizer.encode(prompt).ids
+    if any(t < 0 or t >= image.get("vocabulary", 65536) for t in tokens):
+        sys.exit("token outside the loaded image vocabulary; check the tokenizer")
     limit = min(limit, image["positions"] - len(tokens) + 1)
     if not tokens or limit < 1:
         sys.exit(f"the prompt has {len(tokens)} tokens; it takes 1 to {image['positions']}")
@@ -217,6 +219,9 @@ def generate(board, image, tokenizer, prompt, limit, clock, skip_check=False, ou
         except (ConnectionError, KeyboardInterrupt) as e:
             errors, _ = board.recover()                  # stops the run
             sys.exit(f"\nstopped after {len(found)} tokens: {e or 'interrupted'}; error bits {errors:07b}")
+        if token >= image.get("vocabulary", 65536):
+            board.recover()
+            sys.exit("board returned an invalid token")
         times.append(time.monotonic())
         found.append(token)
         text = tokenizer.decode(tokens + found)
@@ -270,6 +275,8 @@ def execute(board, args):
         check(board)
         with open(os.path.join(args.image, "image.bin"), "rb") as f:
             data = f.read()
+        if len(data) != 32 * image["vectors"] or checksum(data) != image["checksum"]:
+            sys.exit("image.bin differs from image.json")
         start = time.monotonic()
         try:
             board.load(data, report=lambda done: print(f"\r{done:4.0%} after {time.monotonic() - start:.0f} s", end="", file=sys.stderr))

@@ -120,6 +120,8 @@ pub struct Board {
     boot: Vec<(String, u64)>,
     prompt: Vec<(String, u64)>,
     generate: Vec<(String, u64)>,
+    cache: Option<(usize, usize)>,
+    end_token: u64,
     /// The longest sequence.
     pub positions: u64,
     /// What has run.
@@ -189,6 +191,17 @@ impl Board {
             boot: steps(&Value::Array(vec![v["boot"].clone()]))?,
             prompt: steps(&v["prompt"])?,
             generate: steps(&v["generate"])?,
+            cache: match v.get("kv_vectors") {
+                Some(pair) => {
+                    let (lo, hi) = (uint(&pair[0])?, uint(&pair[1])?);
+                    if lo > hi || hi > (usize::MAX / VECTOR) as u64 {
+                        return Err("invalid KV interval".into());
+                    }
+                    Some((lo as usize * VECTOR, hi as usize * VECTOR))
+                }
+                None => None,
+            },
+            end_token: v.get("end_token").map(uint).transpose()?.unwrap_or(50256),
             positions: uint(&v["positions"])?,
             totals: Totals::default(),
             fault: Fault::default(),
@@ -197,6 +210,17 @@ impl Board {
             board.run(&name, Counters { layer, ..Counters::default() })?;
         }
         Ok(board)
+    }
+
+    /// Raw cache in the same byte order and half-open interval as the board.
+    pub fn cache(&self) -> Result<&[u8], Error> {
+        let (start, end) = self.cache.ok_or("the program has no KV interval")?;
+        self.ddr.get(start..end).ok_or_else(|| "KV interval outside DDR".into())
+    }
+
+    /// Stop token from the image header, defaulting to the original package ABI.
+    pub fn end_token(&self) -> u64 {
+        self.end_token
     }
 
     fn vector(&self, address: u64) -> Result<&[u8], Error> {
